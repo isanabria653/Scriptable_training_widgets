@@ -1,6 +1,6 @@
 # TriGlance
 
-Your triathlon training at a glance: iPhone and iPad widgets for the [Scriptable](https://scriptable.app) app. They show today's workout from your calendar with all of its text, your week by sport, and a countdown to your race. If you use Garmin, TriGlance also checks off your workouts and adds widgets for your sleep, your day, your training load and your pace.
+Your triathlon training at a glance: iPhone and iPad widgets for the [Scriptable](https://scriptable.app) app. They show today's workout from your calendar with all of its text, your week by sport, and a countdown to your race. If you use Garmin, TriGlance also checks off your workouts and adds widgets for your sleep, your day, your training load, your fitness and form, and your pace.
 
 > **Disclaimer: this code was created with AI.** All of the code in this repository was created with [Claude Code](https://claude.com/claude-code), Anthropic's AI coding tool. It comes as it is, with no warranty, so use it at your own risk. The widgets don't connect to Claude, and [your data stays on your device](#privacy). This project is not affiliated with TrainingPeaks, Garmin or Scriptable.
 
@@ -14,29 +14,35 @@ Your triathlon training at a glance: iPhone and iPad widgets for the [Scriptable
 1. Update Scriptable to version 1.8 or later, and check that your workouts show up in the Calendar app on your device. A TrainingPeaks calendar works, and so does any other calendar with workouts.
 2. In Scriptable, make a new script, paste [`TriGlance.js`](TriGlance.js), and name it TriGlance.
 3. Run it once. It asks for your calendar and your race, and then whether you want to connect Garmin. You can skip Garmin and add it later.
-4. Add a Scriptable widget to your Home Screen. In Edit Widget, set Script to TriGlance and When Interacting to Run Script.
+4. Run it again and choose Add widgets to the Script list.
+5. Add a Scriptable widget to your Home Screen. In Edit Widget, set Script to TriGlance Calendar and When Interacting to Run Script.
+
+Keep the script named TriGlance too. You run that one to change your settings.
 
 ### Connect Garmin (optional)
 
 1. Sign in to Garmin Connect in a web browser and create a key on the [Personal API Key page](https://connect.garmin.com/app/settings/personalApiToken). Garmin shows it only once, so save it in a password manager and never share it.
 2. Run TriGlance, choose Connect Garmin, and paste your key.
-3. Run it again and choose Add Garmin widgets to the Script list. Then you can pick TriGlance Sleep, TriGlance Overview, TriGlance Load or TriGlance Pace under Script in Edit Widget.
+3. Run it again and choose Add widgets to the Script list. Then you can pick TriGlance Sleep, TriGlance Overview, TriGlance Load, TriGlance Performance or TriGlance Pace under Script in Edit Widget.
 
 ## The widgets
 
 | Script | Sizes | What it shows |
 | --- | --- | --- |
-| TriGlance | Medium | The countdown, the day's workouts and your week. From 7 PM it shows tomorrow, once today is done |
-| TriGlance | Large, extra large | The countdown, the workout with all of its text, your week, and how much of it is done for each sport |
-| TriGlance | Small, Lock Screen | The day's workout, or the countdown in the round Lock Screen size |
+| TriGlance Calendar | Medium | The countdown, the day's workouts and your week. From 7 PM it shows tomorrow, once today is done |
+| TriGlance Calendar | Large, extra large | The countdown, the workout with all of its text, your week, and how much of it is done for each sport |
+| TriGlance Calendar | Small, Lock Screen | The day's workout, or the countdown in the round Lock Screen size |
 | TriGlance Sleep | Medium | Last night's score, length and stages, with your last seven nights |
 | TriGlance Overview | Medium, large | Sleep score, Body Battery, steps, and swim, bike, run and strength time this week. The large size adds each day of the week by sport, and your training load |
 | TriGlance Load | Medium | Acute training load over four weeks, against your optimal range |
+| TriGlance Performance | Medium, large | Fitness, fatigue and form over up to 90 days, and where they go in the next two weeks if you rest |
 | TriGlance Pace | Large | Swim and run pace and bike speed for each workout of the last four weeks, with the average |
 
-Tap a workout's icon to check it off, and tap a day to see its workouts. Instead of picking a Garmin widget under Script, you can also pick TriGlance and type `sleep`, `overview`, `load` or `pace` as the Parameter.
+Tap a workout's icon to check it off, and tap a day to see its workouts. Instead of picking a Garmin widget under Script, you can also pick TriGlance and type `sleep`, `overview`, `load`, `performance` or `pace` as the Parameter.
 
 Garmin's Personal API gives the load of each workout, but not acute load, chronic load or the optimal range. TriGlance estimates them on your device, so its numbers can differ from the ones in Garmin Connect.
+
+TriGlance Performance works like the Performance Management Chart in TrainingPeaks. Fitness is the average daily load with a time constant of 42 days, fatigue the same with 7 days, and form is yesterday's fitness minus yesterday's fatigue. It uses Garmin's load of each workout and not TSS, so the numbers differ from the ones in TrainingPeaks. Form reads Fresh above 5, Neutral down to −10, Tired down to −30, and Very tired below that. These limits are a rough guide. It counts the last 30 weeks, and only workouts that Garmin gives a load.
 
 ## Updates
 
