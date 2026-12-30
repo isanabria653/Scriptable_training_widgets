@@ -1,6 +1,6 @@
 # TriGlance
 
-Your triathlon training at a glance: iPhone and iPad widgets for the [Scriptable](https://scriptable.app) app. They show today's workout from your calendar with all of its text, your week by sport, and a countdown to your race. If you use Garmin, TriGlance also checks off your workouts and adds widgets for your sleep, your day, your training load and your pace.
+Your triathlon training at a glance: iPhone and iPad widgets for the [Scriptable](https://scriptable.app) app. They show today's workout from your calendar with all of its text, your week by sport, and a countdown to your race. If you use Garmin, TriGlance also checks off your workouts and adds widgets for your sleep, your day, your training load, your fitness and form, and your pace.
 
 > **Disclaimer: this code was created with AI.** All of the code in this repository was created with [Claude Code](https://claude.com/claude-code), Anthropic's AI coding tool. It comes as it is, with no warranty, so use it at your own risk. The widgets don't connect to Claude, and [your data stays on your device](#privacy). This project is not affiliated with TrainingPeaks, Garmin or Scriptable.
 
