@@ -35,7 +35,7 @@ Keep the script named TriGlance too. You run that one to change your settings.
 | TriGlance Sleep | Medium | Last night's score, length and stages, with your last seven nights |
 | TriGlance Overview | Medium, large | Sleep score, Body Battery, steps, and swim, bike, run and strength time this week. The large size adds each day of the week by sport, and your training load |
 | TriGlance Load | Medium | Acute training load over four weeks, against your optimal range |
-| TriGlance Performance | Large | Fitness, fatigue and form today, fitness and fatigue over up to 90 days and the next two weeks if you rest, and your training load over four weeks |
+| TriGlance Performance | Medium, large | Fitness, fatigue and form over up to 90 days, and where they go in the next two weeks if you rest |
 | TriGlance Pace | Large | Swim and run pace and bike speed for each workout of the last four weeks, with the average |
 
 Tap a workout's icon to check it off, and tap a day to see its workouts. Instead of picking a Garmin widget under Script, you can also pick TriGlance and type `sleep`, `overview`, `load`, `performance` or `pace` as the Parameter.

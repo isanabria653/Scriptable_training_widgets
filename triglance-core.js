@@ -1,4 +1,4 @@
-// TRIGLANCE 3
+// TRIGLANCE 4
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your calendar, race and any Garmin key stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin with your own key, if you add one.
@@ -973,6 +973,7 @@ async function getData(force, kind) {
       return { ...data, load: more.load, at: Math.min(data.at, more.at), stale: data.stale || more.stale }
     } catch (e) { return data }
   }
+  if (kind === "performanceLarge") return getData(force, "performance")
   const file = local(`triglance-${kind}.json`)
   let old = null
   try { if (fm.fileExists(file)) old = JSON.parse(fm.readString(file)) } catch (e) {}
@@ -1343,7 +1344,7 @@ function drawLoad(data) {
   return c.getImage()
 }
 
-// ----- Performance: fitness, fatigue and form, as in the Performance Management Chart of TrainingPeaks, but from Garmin's load, with the training load below
+// ----- Performance: fitness, fatigue and form, as in the Performance Management Chart of TrainingPeaks, but from Garmin's load
 // Each day, fitness moves 1/42 of the way to that day's load, and fatigue 1/7. Form = fitness minus fatigue of the day before.
 // The days ahead have no load, to show how fitness, fatigue and form change with rest.
 const AHEAD = 14
@@ -1374,74 +1375,87 @@ function dashes(c, points, width, col) {
   }
 }
 
-function drawPerformance(data) {
-  const c = newCanvas(382), all = performanceDays(data.load), now = all[HISTORY - 1], f = Font.regularSystemFont(10)
+const PERFORMANCE = { fitness: ["Fitness", "#3B8CFF"], fatigue: ["Fatigue", "#E0559A"], form: ["Form", "#C98500"] }
+
+// The heading of both sizes, with today's numbers. Without any load it says so, and returns null.
+function performanceOf(c, data, h) {
+  const all = performanceDays(data.load), first = all.findIndex(d => d.load), now = all[HISTORY - 1]
   text(c, "Performance", 16, 12, 140, Font.semiboldSystemFont(15), color(INK))
   if (data.stale) text(c, staleNote(data), 180, 13, 168, Font.mediumRoundedSystemFont(13), color(GRAY), "right")
-  const first = all.findIndex(d => d.load)
   if (first < 0) {
-    text(c, "No training load in the last 30 weeks", 16, 182, W - 32, Font.semiboldSystemFont(15), color(GRAY), "center")
-    return c.getImage()
+    text(c, "No training load in the last 30 weeks", 16, h / 2 - 8, W - 32, Font.semiboldSystemFont(15), color(GRAY), "center")
+    return null
   }
+  const whole = v => Math.round(v) || 0, form = whole(now.form)
+  return {
+    // 90 days, or from the first workout for people who started later, but never under 4 weeks
+    days: all.slice(Math.min(HISTORY - 28, Math.max(HISTORY - 90, first - 1))), word: formWord(now.form),
+    numbers: { fitness: whole(now.fitness), fatigue: whole(now.fatigue), form: (form > 0 ? "+" : form < 0 ? "\u2212" : "") + Math.abs(form) },
+  }
+}
 
-  // Today's numbers. Their dots are the legend of the chart.
-  const HUE = { fitness: "#3B8CFF", fatigue: "#E0559A" }
-  const whole = v => Math.round(v) || 0, sign = v => (whole(v) > 0 ? "+" : whole(v) < 0 ? "\u2212" : "") + Math.abs(whole(v))
-  ;[["Fitness", whole(now.fitness), "6-week load", HUE.fitness], ["Fatigue", whole(now.fatigue), "7-day load", HUE.fatigue], ["Form", sign(now.form), formWord(now.form)]].forEach(([name, v, sub, hue], n) => {
+// One chart of some of the lines between y1 and y0, as many days wide as the list. The dashed part is after today.
+function performanceChart(c, days, keys, x0, x1, y1, y0, lines) {
+  const today = days.length - 1 - AHEAD, all = days.flatMap(d => keys.map(k => d[k])), high = Math.max(0, ...all), low = Math.min(0, ...all)
+  const step = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find(n => Math.ceil(high / n) - Math.floor(low / n) <= lines) || 2000
+  const top = Math.max(step, Math.ceil(high / step) * step), foot = Math.floor(low / step) * step
+  const px = i => x0 + (x1 - x0) * i / (days.length - 1), py = v => y0 - (y0 - y1) * (v - foot) / (top - foot)
+  for (let v = foot; v <= top; v += step) {
+    line(c, [[x0, py(v)], [x1, py(v)]], 0.7, color(INK, v ? 0.12 : 0.35))
+    text(c, String(v).replace("-", "\u2212"), x1, py(v) - 6.5, 28, Font.regularSystemFont(10), color(GRAY), "right")
+  }
+  line(c, [[px(today), y1 - 4], [px(today), y0]], 0.7, color(INK, 0.3))
+  const paths = keys.map(k => [k, color(PERFORMANCE[k][1]), days.map((d, i) => [px(i), py(d[k])])])
+  for (const [k, , pts] of paths) if (k === "fitness") shape(c, [...pts.slice(0, today + 1), [px(today), py(0)], [x0, py(0)]], color(PERFORMANCE[k][1], 0.2))
+  for (const [k, hue, pts] of paths) {
+    // One piece at a time: a sharp turn in a single line would grow a spike.
+    for (let i = 1; i <= today; i++) line(c, [pts[i - 1], pts[i]], 1.8, hue)
+    dashes(c, pts.slice(today), 1.5, color(PERFORMANCE[k][1], 0.85))
+  }
+  for (const [, hue, pts] of paths) for (const [r, col] of [[5, color("#141414")], [3.5, hue]]) {
+    c.setFillColor(col)
+    c.fillEllipse(new Rect(pts[today][0] - r, pts[today][1] - r, r * 2, r * 2))
+  }
+}
+
+function performanceDates(c, days, x0, x1, y, rest) {
+  const f = Font.regularSystemFont(10), d = utc(day(days[0].i)), today = x0 + (x1 - x0) * (days.length - 1 - AHEAD) / (days.length - 1)
+  text(c, `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`, x0, y, 60, f, color(GRAY))
+  text(c, "Today", today - 25, y, 50, f, color(INK), "center")
+  if (rest) text(c, "If you rest", x1 - 32, y, 60, f, color(GRAY), "right")
+}
+
+function drawPerformance(data) {
+  const c = newCanvas(), p = performanceOf(c, data, H)
+  if (!p) return c.getImage()
+  Object.entries(PERFORMANCE).forEach(([k, [name, hue]], n) => {
+    const y = 43 + n * 38
+    c.setFillColor(color(hue))
+    c.fillEllipse(new Rect(16, y + 11, 8, 8))
+    text(c, name, 30, y + 1, 60, Font.semiboldSystemFont(12), color(INK))
+    text(c, k === "fitness" ? "6-week load" : k === "fatigue" ? "7-day load" : p.word, 30, y + 16, 66, Font.regularSystemFont(11), color(GRAY))
+    text(c, p.numbers[k], 88, y + 2, 48, Font.boldRoundedSystemFont(22), color(INK), "right")
+  })
+  performanceChart(c, p.days, ["fitness", "fatigue", "form"], 150, 320, 44, 136, 5)
+  performanceDates(c, p.days, 150, 320, 143)
+  return c.getImage()
+}
+
+function drawPerformanceLarge(data) {
+  const c = newCanvas(382), p = performanceOf(c, data, 382)
+  if (!p) return c.getImage()
+  Object.entries(PERFORMANCE).forEach(([k, [name, hue]], n) => {
     const x = 16 + n * 113.5
     box(c, x, 38, 105, 76, 14, color(INK, 0.08))
-    if (hue) {
-      c.setFillColor(color(hue))
-      c.fillEllipse(new Rect(x + 12, 51, 8, 8))
-    }
-    text(c, name, x + (hue ? 25 : 12), 47, 76, Font.semiboldSystemFont(12), color(INK))
-    text(c, v, x + 12, 62, 88, Font.boldRoundedSystemFont(28), color(INK))
-    text(c, sub, x + 12, 94, 90, Font.regularSystemFont(11), color(GRAY))
+    c.setFillColor(color(hue))
+    c.fillEllipse(new Rect(x + 12, 51, 8, 8))
+    text(c, name, x + 25, 47, 76, Font.semiboldSystemFont(12), color(INK))
+    text(c, p.numbers[k], x + 12, 62, 88, Font.boldRoundedSystemFont(28), color(INK))
+    text(c, k === "fitness" ? "6-week load" : k === "fatigue" ? "7-day load" : p.word, x + 12, 94, 90, Font.regularSystemFont(11), color(GRAY))
   })
-
-  // 90 days, or from the first workout for people who started later, but never under 4 weeks
-  const days = all.slice(Math.min(HISTORY - 28, Math.max(HISTORY - 90, first - 1))), today = days.length - 1 - AHEAD
-  const x0 = 16, x1 = 320, px = i => x0 + (x1 - x0) * i / (days.length - 1)
-  const stepOf = (most, lines) => [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find(n => most / n <= lines) || 2000
-  const grid = (py, values) => values.forEach(v => {
-    line(c, [[x0, py(v)], [x1, py(v)]], 0.7, color(INK, v ? 0.12 : 0.3))
-    text(c, String(v).replace("-", "\u2212"), x1, py(v) - 6.5, 28, f, color(GRAY), "right")
-  })
-  const curve = (key, py, wash) => {
-    const pts = days.map((d, i) => [px(i), py(d[key])]), past = pts.slice(0, today + 1)
-    if (wash) shape(c, [...past, [px(today), py(0)], [x0, py(0)]], color(HUE[key], 0.2))
-    // One piece at a time: a sharp turn in a single line would grow a spike.
-    for (let i = 1; i <= today; i++) line(c, [pts[i - 1], pts[i]], 1.8, color(HUE[key]))
-    dashes(c, pts.slice(today), 1.5, color(HUE[key], 0.85))
-    c.setFillColor(color("#141414"))
-    c.fillEllipse(new Rect(pts[today][0] - 5, pts[today][1] - 5, 10, 10))
-    c.setFillColor(color(HUE[key]))
-    c.fillEllipse(new Rect(pts[today][0] - 3.5, pts[today][1] - 3.5, 7, 7))
-  }
-
-  line(c, [[px(today), 132], [px(today), 250]], 0.7, color(INK, 0.3))
-  // Fitness and fatigue
-  const most = Math.max(5, ...days.map(d => Math.max(d.fitness, d.fatigue))), step = stepOf(most, 3), top = Math.ceil(most / step) * step
-  const py = v => 250 - 114 * v / top
-  grid(py, Array.from({ length: top / step + 1 }, (_, n) => n * step))
-  curve("fitness", py, true)
-  curve("fatigue", py)
-  const label = i => { const d = utc(day(i)); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}` }
-  text(c, label(days[0].i), x0, 256, 60, f, color(GRAY))
-  text(c, "Today", px(today) - 25, 256, 50, f, color(INK), "center")
-  text(c, "If you rest", x1 - 32, 256, 60, f, color(GRAY), "right")
-
-  // Training load: four weeks against the optimal range, as in the load widget
-  const ly = 284, load = loadDays(data.load), last = load[27], [word, hue] = loadStatus(last)
-  box(c, 16, ly, W - 32, 86, 14, color(INK, 0.08))
-  text(c, "Training load", 28, ly + 10, 110, Font.semiboldSystemFont(12), color(INK))
-  text(c, whole(last.acute), 28, ly + 25, 100, Font.boldRoundedSystemFont(28), color(INK))
-  text(c, word, 28, ly + 60, 100, Font.semiboldSystemFont(12), color(hue))
-  const lx = i => 150 + 182 * i / 27, peak = Math.max(1, ...load.map(d => Math.max(d.acute, d.high))), at = v => ly + 72 - 58 * v / peak
-  shape(c, load.map((d, i) => [lx(i), at(d.high)]).concat(load.map((d, i) => [lx(i), at(d.low)]).reverse()), color(GREEN, 0.45))
-  for (let i = 1; i < 28; i++) line(c, [[lx(i - 1), at(load[i - 1].acute)], [lx(i), at(load[i].acute)]], 1.8, color(INK))
-  c.setFillColor(color(INK))
-  c.fillEllipse(new Rect(lx(27) - 3.5, at(last.acute) - 3.5, 7, 7))
+  performanceChart(c, p.days, ["fitness", "fatigue"], 16, 320, 134, 248, 3)
+  performanceChart(c, p.days, ["form"], 16, 320, 272, 348, 3)
+  performanceDates(c, p.days, 16, 320, 355, true)
   return c.getImage()
 }
 
@@ -1526,8 +1540,8 @@ function drawPace(data) {
 }
 
 // The widgets, by the word that picks them.
-const DRAW = { sleep: drawSleep, overview: drawOverview, overviewLarge: drawOverviewLarge, load: drawLoad, performance: drawPerformance, pace: drawPace }
-const sizeOf = kind => ["pace", "performance", "overviewLarge"].includes(kind) ? "large" : "medium"
+const DRAW = { sleep: drawSleep, overview: drawOverview, overviewLarge: drawOverviewLarge, load: drawLoad, performance: drawPerformance, performanceLarge: drawPerformanceLarge, pace: drawPace }
+const sizeOf = kind => kind === "pace" || kind.endsWith("Large") ? "large" : "medium"
 
 // ----- Widget
 function notice(words) {
@@ -1747,7 +1761,7 @@ async function previews() {
     ["Calendar, large", async () => (await buildWorkout("large", "")).presentLarge()],
     ...(Device.isPad() ? [["Calendar, extra large", async () => (await buildWorkout("extraLarge", "")).presentExtraLarge()]] :
       portrait ? [["Calendar, extra large", async () => (await buildWorkout("extraLargePortrait", "")).presentExtraLargePortrait()]] : []),
-    ...(hasKey() ? [garmin("Sleep", "sleep"), garmin("Overview, medium", "overview"), garmin("Overview, large", "overviewLarge"), garmin("Training load", "load"), garmin("Performance", "performance"), garmin("Pace", "pace")] : [])], "Close")
+    ...(hasKey() ? [garmin("Sleep", "sleep"), garmin("Overview, medium", "overview"), garmin("Overview, large", "overviewLarge"), garmin("Training load", "load"), garmin("Performance, medium", "performance"), garmin("Performance, large", "performanceLarge"), garmin("Pace", "pace")] : [])], "Close")
 }
 async function menu() {
   const r = race(), key = hasKey()
@@ -1790,8 +1804,9 @@ if (config.runsInWidget || config.runsInAccessoryWidget) {
     try { all = marked(await loadWorkouts()) } catch (e) {}
     Script.setWidget(drawLockScreen(all, family))
   } else if (kind) {
-    if (kind === "overview" && family === "large") kind = "overviewLarge"
-    const sizes = kind.startsWith("overview") ? "medium or large" : garminWidgets.sizeOf(kind)
+    const both = kind === "overview" || kind === "performance"
+    if (both && family === "large") kind += "Large"
+    const sizes = both ? "medium or large" : garminWidgets.sizeOf(kind)
     Script.setWidget(family === garminWidgets.sizeOf(kind) ? await garminWidgets.build(kind, false) : garminWidgets.notice(`Pick the ${sizes} size for this widget.`))
   } else Script.setWidget(await buildWorkout(family, typed, args.widgetAction && args.widgetAction.id))
 } else {
