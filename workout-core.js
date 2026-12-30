@@ -1,4 +1,4 @@
-// WORKOUT-WIDGET 3
+// WORKOUT-WIDGET 4
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // The shared part of the Today's Workout widgets for Scriptable. The small starter scripts load this file and keep it up to date.
 // It holds no personal details: the calendar, the race and any key stay on each person's own device.
@@ -428,7 +428,7 @@ function plate(b, d, on) {
   if (on || d === TODAY) b.backgroundColor = color(INK, on ? 0.28 : 0.12)
 }
 function week(stack, v, w, slim, r) {
-  const line = stack.addStack(), first = mondayOf(v.day)
+  const line = stack.addStack(), first = v.road ? mondayOf(TODAY) : mondayOf(v.day)
   const days = Array.from({ length: 7 }, (_, i) => v.all.filter(x => x.d === first + i)), none = days.every(x => !x.length)
   // A day with 2 workouts is a little wider. Free spacers between the days stretch the week to the edge.
   const wider = slim ? 0 : 10, pairs = days.filter(x => x.length === 2).length
@@ -454,10 +454,10 @@ function week(stack, v, w, slim, r) {
       }, 32)
       c.addSpacer(2)
       middle(c, wide, 19, s => {
-        if (!list.length) return dash(s)
+        if (!list.length) return v.road && !none && d >= TODAY ? put(s, "Rest", Font.regularSystemFont(13), d === TODAY ? INK : GRAY, 1) : dash(s)
         for (const x of list.length > 2 ? list.slice(0, 1) : list) sign(s, x, 14)
         if (list.length > 2) put(s, "+" + (list.length - 1), Font.regularSystemFont(11), GRAY, 1)
-      }, list.length > 2 ? 34 : list.length ? list.length * 18 : 10)
+      }, list.length > 2 ? 34 : list.length ? list.length * 18 : v.road && !none && d >= TODAY ? 28 : 10)
     } else {
       const size = Math.min(40, cell)
       middle(c, wide, 37, s => {
@@ -481,7 +481,8 @@ function week(stack, v, w, slim, r) {
         }, many ? 36 : part * shown.length)
       }
     }
-    if (list.length) button(c, "Show " + LONG[i], "day:" + d, d)
+    if (v.road) button(c, "Show " + LONG[i], "road:" + d, d)
+    else if (list.length) button(c, "Show " + LONG[i], "day:" + d, d)
   })
 }
 const sign = (s, x, size) => symbol(s, x.did ? "checkmark.circle.fill" : SPORTS[x.sport].icon, size, x.did ? GREEN : SPORTS[x.sport].color)
@@ -589,6 +590,9 @@ function act(id, v, key, pages) {
   if (id === "today") pick(key, v.start, undefined, 0)
   // It stays in its place for 5 minutes, so that the tap can be taken back there.
   else if (id === "done") { toggle(v.one); pick(key, v.day, v.i, v.page, v.day === v.start ? Date.now() + 5 * 60000 : undefined) }
+  // Medium in My Workout: each workout has its own check, and a second tap on a day goes back.
+  else if (id.startsWith("done:")) { toggle(v.list[Number(id.slice(5))]); pick(key, v.day, undefined, 0, v.day === v.start ? Date.now() + 5 * 60000 : undefined) }
+  else if (id.startsWith("road:")) { const d = Number(id.slice(5)); pick(key, d === v.day ? v.start : d, undefined, 0) }
   // A tap on the day that is already shown goes back to its first workout, also when that one is done.
   else if (id.startsWith("day:")) pick(key, Number(id.slice(4)), Number(id.slice(4)) === v.day ? 0 : undefined, 0)
   // The wide button: the pages of this workout, then the other workouts of the day, and round again.
@@ -710,7 +714,93 @@ function drawSmall(v) {
   return w
 }
 
+// ---------- Medium in My Workout: the countdown, the day's workouts, the week, and a slim line for each sport ----------
+// The length that a title names, such as "35 min". A long title gives it to the line below.
+const LENGTH = /,?\s*\b(?:\d+\s*min\b|\d+:\d\d\b|\d+(?:\.\d+)?\s*(?:h|hrs?|hours?)\b)/i
+const brief = title => title.replace(LENGTH, "").replace(/\(\s*,?\s*/, "(").replace(/\s*\(\)/, "").trim() || title
+const weekShare = v => {
+  const all = v.all.filter(x => x.d >= mondayOf(TODAY) && x.d < mondayOf(TODAY) + 7), sum = list => list.reduce((n, x) => n + x.min, 0), total = sum(all), done = sum(all.filter(x => x.did))
+  return !done ? 0 : done >= total ? 100 : Math.min(99, Math.max(1, Math.round(done / total * 100)))
+}
+function roadRow(stack, v, i, one, more) {
+  const w = v.list[i], long = w.title.length > 22 && !one, title = long ? brief(w.title) : w.title
+  const time = long && title !== w.title ? span(w.min) : w.time
+  const words = w.got ? [(w.min && w.min !== w.got.min ? w.got.min + " of " + w.min : w.got.min) + " min", w.got.dist] : [w.clock, w.did && w.took ? w.took : time, w.clock || w.did ? "" : w.dist]
+  row(stack, s => {
+    const b = w.did ? middle(s, 32, 32, t => symbol(t, "checkmark.circle.fill", 25.6, GREEN), 32) : sportIcon(s, w, 32)
+    if ((!w.did || w.mine) && typeof b.setAction === "function") b.setAction(w.did ? "Mark not done" : "Mark done", { id: "done:" + i })
+    s.addSpacer(8)
+    const c = column(s)
+    put(c, title, Font.semiboldSystemFont(one ? 15 : 13), w.did ? GREEN : INK, one ? 2 : 1)
+    c.addSpacer(1)
+    put(c, [one || v.day === TODAY ? "" : sayDay(v.day, SHORT), ...words, more ? "+" + more : ""].filter(Boolean).join(" · ") || SPORTS[w.sport].name, Font.regularRoundedSystemFont(13), GRAY, 1)
+  })
+}
+// A part for each sport, longer for more time, with the sport's drawing in the middle of its part.
+function roadLine(stack, v, w) {
+  const all = v.all.filter(x => x.d >= mondayOf(TODAY) && x.d < mondayOf(TODAY) + 7), sum = (k, did) => all.filter(x => x.sport === k && (!did || x.did)).reduce((n, x) => n + x.min, 0)
+  const parts = Object.keys(SPORTS).map(k => ({ k, min: sum(k), done: sum(k, true) })).filter(p => p.min), total = parts.reduce((n, p) => n + p.min, 0)
+  const line = stack.addStack(), room = w - 3 * Math.max(0, parts.length - 1), PATCH = 24
+  line.centerAlignContent()
+  const track = (s, wide, hex, alpha, fill) => {
+    const b = s.addStack()
+    b.size = new Size(wide, 5); b.cornerRadius = 2.5; b.backgroundColor = color(hex, alpha)
+    if (fill > 0) { const f = b.addStack(); f.size = new Size(Math.max(5, Math.round(fill)), 5); f.cornerRadius = 2.5; f.backgroundColor = color(hex) }
+    b.addSpacer(wide && wide - fill < 8 ? 0 : undefined)
+  }
+  if (!parts.length) return track(line, 0, INK, 0.16, 0)
+  parts.forEach((p, i) => {
+    const last = i === parts.length - 1, long = Math.max(6, Math.floor(room * p.min / total)), hex = SPORTS[p.k].color, whole = p.done >= p.min
+    if (i) line.addSpacer(3)
+    const s = line.addStack()
+    s.centerAlignContent()
+    // The last part goes on to the edge. The largest iPhones have 2 widths of widget, so it counts with the middle of both.
+    const real = long + (last && w >= 332 ? 12 : 0), fill = real * p.done / p.min
+    if (long < 60) return track(s, last ? 0 : long, hex, whole ? 1 : 0.28, whole ? 0 : fill)
+    const half = Math.floor((real - PATCH) / 2), at = last ? 0 : Math.floor((long - PATCH) / 2)
+    const a = Math.min(fill, half), b = fill - half - PATCH
+    track(s, at, hex, whole || fill >= half ? 1 : 0.28, whole || fill >= half ? 0 : a)
+    middle(s, PATCH, 15, t => symbol(t, SPORTS[p.k].icon, 11, hex), 14)
+    track(s, last ? 0 : long - PATCH - at, hex, whole ? 1 : 0.28, whole || b <= 0 ? 0 : b)
+  })
+}
+function drawRoad(v, r) {
+  const w = frame(), size = widgetSize("medium"), W = size.w - 32, H = size.h - 32, low = H < 130, n = v.list.length
+  w.url = URLScheme.forRunningScript() + "?view=" + v.day
+  v = { ...v, road: true }
+  const top = w.addStack(), left = column(top, 118, low ? 66 : 74), name = r ? r.name.replace(/^ironman\s+(?=\S)/i, "") : ""
+  top.topAlignContent()
+  put(left, !r ? weekShare(v) + "%" : r.left > 0 ? r.left : r.left ? "Raced" : "Today", Font.boldRoundedSystemFont(r && r.left <= 0 ? 34 : low ? 40 : 48), INK, 1)
+  put(left, !r ? "of this week done" : r.left > 1 ? "days to " + name : r.left === 1 ? "day to " + name : r.left ? name : "is " + name, Font.regularSystemFont(13), GRAY, 1)
+  left.addSpacer()
+  top.addSpacer(8)
+  const right = column(top), say = v.day === TODAY || v.day === TODAY + 1 ? sayDay(v.day) : sayDay(v.day) + ", " + dateText(v.day)
+  if (n > 1) {
+    // Of 3 or more, the 2 that come next.
+    const from = Math.min(Math.max(0, v.list.findIndex(x => !x.did)), n - 2)
+    roadRow(right, v, from, false, 0)
+    right.addSpacer(low ? 2 : 8)
+    roadRow(right, v, from + 1, false, n - 2)
+  } else {
+    row(right, s => put(s, say, Font.regularSystemFont(13), GRAY, 1))
+    right.addSpacer(2)
+    if (n) roadRow(right, v, 0, true, 0)
+    else {
+      const next = v.next[0], over = v.day < TODAY
+      row(right, s => put(s, over || !v.all.some(x => mondayOf(x.d) === mondayOf(v.day)) ? "Nothing planned" : "Rest", Font.semiboldSystemFont(17), INK, 1))
+      if (next && v.day >= TODAY) { right.addSpacer(2); row(right, s => put(s, "Next: " + SPORTS[next.sport].name + ", " + (next.d === TODAY + 1 ? "tomorrow" : next.d < TODAY + 7 ? sayDay(next.d) : dateText(next.d)), Font.regularSystemFont(13), GRAY, 1)) }
+    }
+  }
+  // On a small iPhone each point counts: a free spacer takes 8 at least.
+  if (low) w.addSpacer(2)
+  else w.addSpacer()
+  week(w, v, W, true)
+  if (H >= 124) roadLine(w, v, W)
+  return w
+}
+
 function drawWidget(v, family, r) {
+  if (family === "medium" && app.garmin) return drawRoad(v, r)
   if (family === "small") return drawSmall(v)
   const P = plan(v, family, r), page = Math.min(v.page, P.pages - 1), w = frame()
   w.url = URLScheme.forRunningScript() + "?view=" + v.day
@@ -754,7 +844,10 @@ function drawWidget(v, family, r) {
 async function build(family, parameter, action) {
   if (!settings.calendarId) return message("Set up your widget", "Open Scriptable and run this script once.")
   try {
-    const all = await loadWorkouts(!!action), start = /tomorrow/i.test(parameter) ? TODAY + 1 : TODAY, key = family + (start > TODAY ? "+1" : ""), r = race()
+    const all = await loadWorkouts(!!action), asked = /tomorrow/i.test(parameter), key = family + (asked ? "+1" : ""), r = race()
+    // Medium in My Workout: from 7 PM tomorrow takes the place of today, once all of today is done.
+    const mine = marked(all).filter(w => w.d === TODAY), over = family === "medium" && app.garmin && new Date().getHours() >= 19 && mine.length && mine.every(w => w.did)
+    const start = asked || over ? TODAY + 1 : TODAY
     let v = viewOf(marked(all), key, start)
     if (action) {
       // The number of pages counts for 2 taps only.
@@ -763,7 +856,7 @@ async function build(family, parameter, action) {
       v = viewOf(marked(all), key, start)
     }
     const w = drawWidget(v, family, r)
-    if (action === "done" && v.day === start) w.refreshAfterDate = new Date(Date.now() + 5 * 60000 + 5000)
+    if (/^done/.test(action || "") && v.day <= start) w.refreshAfterDate = new Date(Date.now() + 5 * 60000 + 5000)
     return w
   } catch (e) {
     return message("No workout now", e.message)
@@ -904,6 +997,7 @@ async function checkUpdates() {
 async function menu() {
   const portrait = typeof new ListWidget().presentExtraLargePortrait === "function"
   const items = [["Open my workouts", () => openPage(TODAY)],
+    app.garmin ? ["Preview medium", async () => (await build("medium", "")).presentMedium()] : null,
     ["Preview large", async () => (await build("large", "")).presentLarge()],
     Device.isPad() ? ["Preview extra large", async () => (await build("extraLarge", "")).presentExtraLarge()] :
       portrait ? ["Preview extra large", async () => (await build("extraLargePortrait", "")).presentExtraLargePortrait()] : null,

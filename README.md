@@ -16,7 +16,7 @@ Scriptable iPhone and iPad widgets for triathlon training. They show today's wor
 1. Update Scriptable to version 1.8 or later, and check that your workouts show up in the Calendar app on your device.
 2. In Scriptable, make a new script, paste one of the first two files, and give it the same name.
 3. Run it once. It asks for your calendar and your race.
-4. Add a large or extra large Scriptable widget. In Edit Widget, choose the script and set When Interacting to Run Script.
+4. Add a large or extra large Scriptable widget. In Edit Widget, choose the script and set When Interacting to Run Script. My Workout also has a medium size with the countdown, the day's workouts and the week.
 
 ## Set up the Garmin widgets
 
