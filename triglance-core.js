@@ -1,4 +1,4 @@
-// TRIGLANCE 1
+// TRIGLANCE 2
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your calendar, race and any Garmin key stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin with your own key, if you add one.
@@ -37,13 +37,8 @@ const sayDay = (day, names = LONG) => day === TODAY ? "Today" : day === TODAY + 
 const fm = FileManager.local()
 const local = name => fm.joinPath(fm.documentsDirectory(), name)
 const FILE = local("triglance-settings.json")
-const readJson = name => { try { return JSON.parse(fm.readString(local(name))) || {} } catch (e) { return {} } }
-let settings = fm.fileExists(FILE) ? readJson("triglance-settings.json") : {}, carried = false
-// The first time, it starts with the calendar, race and checks from the widgets that TriGlance replaces.
-if (!fm.fileExists(FILE) && !app.check) for (const old of ["my-workout", "todays-workout"]) {
-  const before = carried || !fm.fileExists(local(old + "-settings.json")) ? {} : readJson(old + "-settings.json")
-  if (before.calendarId) { settings = { ...before, picks: {} }; carried = true }
-}
+let settings = {}
+try { if (fm.fileExists(FILE)) settings = JSON.parse(fm.readString(FILE)) || {} } catch (e) {}
 const save = () => fm.writeString(FILE, JSON.stringify(settings))
 
 // ---------- Reading the workouts ----------
@@ -1589,8 +1584,9 @@ async function checkUpdates() {
   await tell(said === "new" ? "Updated" : said === "same" ? "Up to date" : "No update now", words + (app.version ? "\n\nVersion " + app.version() : ""))
 }
 
-// Puts a copy of TriGlance.js in Scriptable's list for each Garmin widget, so that people pick it under Script and type nothing.
-const COPIES = ["TriGlance Sleep", "TriGlance Overview", "TriGlance Load", "TriGlance Pace"]
+// Puts a copy of TriGlance.js in Scriptable's list for each widget, so that people pick it under Script and type nothing.
+// The Garmin ones need a key. TriGlance itself also shows the calendar widget, and its menu holds the settings.
+const COPIES = ["TriGlance Calendar", ...(hasKey() ? ["TriGlance Sleep", "TriGlance Overview", "TriGlance Load", "TriGlance Pace"] : [])]
 function addCopies() {
   const own = Script.name() + ".js"
   for (const from of ["iCloud", "local"]) {
@@ -1615,7 +1611,7 @@ function addCopies() {
 }
 async function showCopies() {
   const added = addCopies()
-  await tell(added ? "Added" : "Not added", added || "This script's file wasn't found. You can still type sleep, overview, load or pace as the Parameter in Edit Widget.")
+  await tell(added ? "Added" : "Not added", added || "This script's file wasn't found. You can still pick this script in Edit Widget, and type sleep, overview, load or pace as the Parameter for the Garmin widgets.")
 }
 
 async function choose(title, words, items, close) {
@@ -1630,18 +1626,18 @@ async function choose(title, words, items, close) {
 async function previews() {
   const portrait = typeof new ListWidget().presentExtraLargePortrait === "function"
   const garmin = (name, kind) => [name, async () => { const w = await garminWidgets.build(kind, true); await (garminWidgets.sizeOf(kind) === "large" ? w.presentLarge() : w.presentMedium()) }]
-  await choose("Preview", "", [["Workout, medium", async () => (await buildWorkout("medium", "")).presentMedium()],
-    ["Workout, large", async () => (await buildWorkout("large", "")).presentLarge()],
-    ...(Device.isPad() ? [["Workout, extra large", async () => (await buildWorkout("extraLarge", "")).presentExtraLarge()]] :
-      portrait ? [["Workout, extra large", async () => (await buildWorkout("extraLargePortrait", "")).presentExtraLargePortrait()]] : []),
+  await choose("Preview", "", [["Calendar, medium", async () => (await buildWorkout("medium", "")).presentMedium()],
+    ["Calendar, large", async () => (await buildWorkout("large", "")).presentLarge()],
+    ...(Device.isPad() ? [["Calendar, extra large", async () => (await buildWorkout("extraLarge", "")).presentExtraLarge()]] :
+      portrait ? [["Calendar, extra large", async () => (await buildWorkout("extraLargePortrait", "")).presentExtraLargePortrait()]] : []),
     ...(hasKey() ? [garmin("Sleep", "sleep"), garmin("Overview, medium", "overview"), garmin("Overview, large", "overviewLarge"), garmin("Training load", "load"), garmin("Pace", "pace")] : [])], "Close")
 }
 async function menu() {
   const r = race(), key = hasKey()
   await choose("TriGlance", [r ? r.lead + " " + r.rest : "", app.version ? "Version " + app.version() : ""].filter(Boolean).join("\n"), [
-    ...(settings.calendarId ? [["Open my workouts", () => openPage(TODAY)]] : []), ["Preview a widget", previews],
+    ...(settings.calendarId ? [["Open my workouts", () => openPage(TODAY)]] : []), ["Preview a widget", previews], ["Add widgets to the Script list", showCopies],
     ["Change race", chooseRace], [settings.calendarId ? "Change calendar" : "Choose calendar", chooseCalendar],
-    ...(key ? [["Garmin this week", showGarmin], ["Add Garmin widgets to the Script list", showCopies], ["Replace Garmin key", askKey]] : [["Connect Garmin", askKey]]),
+    ...(key ? [["Garmin this week", showGarmin], ["Replace Garmin key", askKey]] : [["Connect Garmin", askKey]]),
     ...(app.update ? [["Check for updates", checkUpdates]] : [])], "Close")
 }
 // The first run: the calendar, the race, and Garmin for those who want it.
@@ -1651,12 +1647,6 @@ async function setUp() {
   settings.ready = true
   save()
   if (settings.calendarId) await (await buildWorkout("large", "")).presentLarge()
-}
-async function welcome() {
-  const r = race()
-  save()
-  await tell("Welcome to TriGlance", "Your settings came along from the older widgets.\n\n" + ["Calendar: " + (/^webcal|^https?:/i.test(settings.calendarTitle) ? "TrainingPeaks" : settings.calendarTitle),
-    "Race: " + (r ? r.name + ", " + dateText(r.day) : "none"), "Garmin: " + (hasKey() ? "connected" : "not connected")].join("\n"))
 }
 
 // ---------- Start ----------
@@ -1673,7 +1663,7 @@ if (app.check) {
   garminWidgets.check()
   return true
 }
-// Which widget: the Parameter says so, or the name of the script, such as "TriGlance Sleep". Otherwise it is the workout.
+// Which widget: the Parameter says so, or the name of the script, such as "TriGlance Sleep". Otherwise, as in "TriGlance Calendar", it is the workout.
 const pickFrom = words => (String(words || "").toLowerCase().match(/\b(sleep|overview|load|pace)\b/) || [""])[0]
 if (config.runsInWidget || config.runsInAccessoryWidget) {
   const family = config.widgetFamily || "large", typed = String(args.widgetParameter || "").trim()
@@ -1689,7 +1679,6 @@ if (config.runsInWidget || config.runsInAccessoryWidget) {
   } else Script.setWidget(await buildWorkout(family, typed, args.widgetAction && args.widgetAction.id))
 } else {
   const asked = Number((args.queryParameters || {}).view)
-  if (carried) await welcome()
   if (!settings.calendarId && !settings.ready) await setUp()
   else if (asked && settings.calendarId) await openPage(asked)
   else await menu()

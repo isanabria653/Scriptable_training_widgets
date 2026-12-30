@@ -14,21 +14,24 @@ Your triathlon training at a glance: iPhone and iPad widgets for the [Scriptable
 1. Update Scriptable to version 1.8 or later, and check that your workouts show up in the Calendar app on your device. A TrainingPeaks calendar works, and so does any other calendar with workouts.
 2. In Scriptable, make a new script, paste [`TriGlance.js`](TriGlance.js), and name it TriGlance.
 3. Run it once. It asks for your calendar and your race, and then whether you want to connect Garmin. You can skip Garmin and add it later.
-4. Add a Scriptable widget to your Home Screen. In Edit Widget, set Script to TriGlance and When Interacting to Run Script.
+4. Run it again and choose Add widgets to the Script list.
+5. Add a Scriptable widget to your Home Screen. In Edit Widget, set Script to TriGlance Calendar and When Interacting to Run Script.
+
+Keep the script named TriGlance too. You run that one to change your settings.
 
 ### Connect Garmin (optional)
 
 1. Sign in to Garmin Connect in a web browser and create a key on the [Personal API Key page](https://connect.garmin.com/app/settings/personalApiToken). Garmin shows it only once, so save it in a password manager and never share it.
 2. Run TriGlance, choose Connect Garmin, and paste your key.
-3. Run it again and choose Add Garmin widgets to the Script list. Then you can pick TriGlance Sleep, TriGlance Overview, TriGlance Load or TriGlance Pace under Script in Edit Widget.
+3. Run it again and choose Add widgets to the Script list. Then you can pick TriGlance Sleep, TriGlance Overview, TriGlance Load or TriGlance Pace under Script in Edit Widget.
 
 ## The widgets
 
 | Script | Sizes | What it shows |
 | --- | --- | --- |
-| TriGlance | Medium | The countdown, the day's workouts and your week. From 7 PM it shows tomorrow, once today is done |
-| TriGlance | Large, extra large | The countdown, the workout with all of its text, your week, and how much of it is done for each sport |
-| TriGlance | Small, Lock Screen | The day's workout, or the countdown in the round Lock Screen size |
+| TriGlance Calendar | Medium | The countdown, the day's workouts and your week. From 7 PM it shows tomorrow, once today is done |
+| TriGlance Calendar | Large, extra large | The countdown, the workout with all of its text, your week, and how much of it is done for each sport |
+| TriGlance Calendar | Small, Lock Screen | The day's workout, or the countdown in the round Lock Screen size |
 | TriGlance Sleep | Medium | Last night's score, length and stages, with your last seven nights |
 | TriGlance Overview | Medium, large | Sleep score, Body Battery, steps, and swim, bike, run and strength time this week. The large size adds each day of the week by sport, and your training load |
 | TriGlance Load | Medium | Acute training load over four weeks, against your optimal range |
