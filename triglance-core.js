@@ -1,7 +1,10 @@
-// WORKOUT-WIDGET 6
+// TRIGLANCE 1
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
-// The shared part of the Today's Workout widgets for Scriptable. The small starter scripts load this file and keep it up to date.
-// It holds no personal details: the calendar, the race and any key stay on each person's own device.
+// PRIVACY: your calendar, race and any Garmin key stay on this device. Nothing is reported to the author, Claude or anyone else.
+// It connects only to GitHub, to download updates, and to Garmin with your own key, if you add one.
+//
+// All of TriGlance's widgets for Scriptable. TriGlance.js, the small script that people paste, loads this file and keeps it up to date.
+// It holds no personal details. In order: settings, calendar, Garmin, workout widgets, Garmin widgets, setup and menu.
 module.exports.run = async app => {
 const DAY = 86400000
 const INK = "#FFFFFF", GRAY = "#AEAEB2", GREEN = "#30D158"
@@ -33,12 +36,14 @@ const sayDay = (day, names = LONG) => day === TODAY ? "Today" : day === TODAY + 
 // ---------- Settings, kept on this device ----------
 const fm = FileManager.local()
 const local = name => fm.joinPath(fm.documentsDirectory(), name)
-const FILE = local(app.store + "-settings.json")
-let settings = {}
-try { if (fm.fileExists(FILE)) settings = JSON.parse(fm.readString(FILE)) || {}
-  // A new version of the widget starts with the calendar and the race of the other one.
-  else if (app.copy && fm.fileExists(local(app.copy + "-settings.json"))) settings = { ...JSON.parse(fm.readString(local(app.copy + "-settings.json"))), picks: {} }
-} catch (e) { settings = {} }
+const FILE = local("triglance-settings.json")
+const readJson = name => { try { return JSON.parse(fm.readString(local(name))) || {} } catch (e) { return {} } }
+let settings = fm.fileExists(FILE) ? readJson("triglance-settings.json") : {}, carried = false
+// The first time, it starts with the calendar, race and checks from the widgets that TriGlance replaces.
+if (!fm.fileExists(FILE) && !app.check) for (const old of ["my-workout", "todays-workout"]) {
+  const before = carried || !fm.fileExists(local(old + "-settings.json")) ? {} : readJson(old + "-settings.json")
+  if (before.calendarId) { settings = { ...before, picks: {} }; carried = true }
+}
 const save = () => fm.writeString(FILE, JSON.stringify(settings))
 
 // ---------- Reading the workouts ----------
@@ -85,9 +90,9 @@ async function findCalendar() {
 
 // From Monday of this week to the end of next week. Reading the calendar is the slow part, so a tap takes the plan
 // that the widget saved on this device at its last refresh, if that is less than 30 minutes old.
-const PLAN = local(app.store + "-plan.json")
+const PLAN = local("triglance-plan.json")
 async function loadWorkouts(tapped) {
-  if (!app.garmin) return readPlan(tapped)
+  if (!hasKey()) return readPlan(tapped)
   const [list, garmin] = await Promise.all([readPlan(tapped), loadGarmin(tapped)])
   return matched(list, garmin.list)
 }
@@ -98,21 +103,22 @@ async function readPlan(tapped) {
     if (p.v === 3 && p.id === settings.calendarId && p.from === from && age >= 0 && age < 30 * 60000) return p.list
   } catch (e) {}
   const calendar = await findCalendar()
-  if (!calendar) throw new Error("Can't find your workout calendar. Run this script in Scriptable to pick it again.")
+  if (!calendar) throw new Error("Can't find your workout calendar. Run TriGlance in Scriptable and choose Change calendar.")
   const events = await CalendarEvent.between(dateOf(from), dateOf(from + 14), [calendar])
   const list = events.map(readEvent).filter(w => w && w.d >= from && w.d < from + 14).sort((a, b) => a.d - b.d || a.did - b.did || a.at - b.at)
   try { fm.writeString(PLAN, JSON.stringify({ v: 3, id: settings.calendarId, from, at: Date.now(), list })) } catch (e) {}
   return list
 }
 
-// ---------- Garmin, only in the version with app.garmin ----------
+// ---------- Garmin, for people who add their own key ----------
 // Garmin's own Personal API. The key stays in the Keychain of this device and is sent only to Garmin.
 const HOST = "https://personal.connectapi.garmin.com", KEY = "garmin_personal_api_key", TOKEN = "garmin_personal_api_token"
-const DIARY = app.garmin ? local(app.store + "-garmin.json") : ""
-async function callGarmin(path, auth, method = "GET") {
+const KEY_PAGE = "https://connect.garmin.com/app/settings/personalApiToken"
+const hasKey = () => Keychain.contains(KEY)
+async function callGarmin(path, auth, wait, method = "GET") {
   const q = new Request(HOST + path)
   q.method = method
-  q.timeoutInterval = 10
+  q.timeoutInterval = wait
   q.headers = { Authorization: auth, Accept: "*/*" }
   const text = await q.loadString(), status = q.response.statusCode
   if (status >= 200 && status < 300) return text
@@ -120,19 +126,31 @@ async function callGarmin(path, auth, method = "GET") {
   e.status = status
   throw e
 }
-async function garminToken(fresh) {
+async function garminToken(fresh, wait) {
   if (!fresh && Keychain.contains(TOKEN)) {
     const saved = JSON.parse(Keychain.get(TOKEN))
     if (Date.now() - saved.at < 20 * 3600000) return saved.token
   }
+  if (!hasKey()) throw new Error("No Garmin key yet. Run TriGlance in Scriptable and choose Connect Garmin.")
   try {
-    const token = (await callGarmin("/personalapitoken-service/personal-api/personal-api-key/token", "ApiKey " + Keychain.get(KEY), "POST")).trim()
+    const token = (await callGarmin("/personalapitoken-service/personal-api/personal-api-key/token", "ApiKey " + Keychain.get(KEY), wait, "POST")).trim()
     Keychain.set(TOKEN, JSON.stringify({ token, at: Date.now() }))
     return token
   } catch (e) {
-    throw e.status === 401 || e.status === 403 ? new Error("Garmin didn't accept the key. Choose Garmin key in this script to replace it.") : e
+    throw e.status === 401 || e.status === 403 ? new Error("Garmin didn't accept the key. Run TriGlance in Scriptable and choose Replace Garmin key.") : e
   }
 }
+// Asks Garmin for data. If it turns the token down, it tries once more with a new one.
+async function askGarmin(path, wait = 10) {
+  let text
+  try { text = await callGarmin(path, "Bearer " + await garminToken(false, wait), wait) } catch (e) {
+    if (e.status !== 401) throw e
+    text = await callGarmin(path, "Bearer " + await garminToken(true, wait), wait)
+  }
+  return text ? JSON.parse(text) : null
+}
+const activitiesPath = (from, to, start = 0) => `/activitylist-service/activities/search/activities?start=${start}&limit=99&excludeChildren=false&startDate=${from}&endDate=${to}`
+const DIARY = local("triglance-garmin-week.json")
 const garminSport = key => /transition|motor/.test(key) ? null : /swim/.test(key) ? "swim" : /cycling|biking|bike|cyclocross|bmx|(^|_)ride/.test(key) ? "bike" :
   /run/.test(key) ? "run" : /strength/.test(key) ? "lift" : /walk|hik/.test(key) ? "walk" : null
 const isoOf = day => new Date(day * DAY).toISOString().slice(0, 10)
@@ -143,17 +161,11 @@ async function loadGarmin(tapped, force) {
   let old = null
   try { old = JSON.parse(fm.readString(DIARY)) } catch (e) {}
   if (!old || old.from !== from) old = { from, at: 0, list: [] }
-  if (!Keychain.contains(KEY)) return { ...old, list: [], error: "No Garmin key yet." }
+  if (!hasKey()) return { ...old, list: [], error: "No Garmin key yet." }
   if (tapped || (!force && Date.now() - old.at < 10 * 60000)) return old
   try {
     // The parts of a triathlon come one by one, so that each counts for its own sport.
-    const path = `/activitylist-service/activities/search/activities?start=0&limit=99&excludeChildren=false&startDate=${isoOf(from)}&endDate=${isoOf(TODAY)}`
-    let text
-    try { text = await callGarmin(path, "Bearer " + await garminToken(false)) } catch (e) {
-      if (e.status !== 401) throw e
-      text = await callGarmin(path, "Bearer " + await garminToken(true))
-    }
-    const raw = text ? JSON.parse(text) : [], parents = new Set(raw.map(a => a.parentId).filter(Boolean))
+    const raw = await askGarmin(activitiesPath(isoOf(from), isoOf(TODAY))) || [], parents = new Set(raw.map(a => a.parentId).filter(Boolean))
     const list = raw.filter(a => !parents.has(a.activityId) && a.duration > 0).map(a => {
       const m = String(a.startTimeLocal || "").match(/^(\d+)-(\d+)-(\d+)[ T](\d+):(\d+)/)
       return m && { d: Date.UTC(+m[1], m[2] - 1, +m[3]) / DAY, start: m[4] * 60 + +m[5], sec: a.duration, meters: a.distance > 0 ? a.distance : 0,
@@ -260,7 +272,7 @@ function pour(w, font, L, h, keep) {
   }
   let c = open(), gap = 0
   if (!w.text) {
-    if (L.big && (w.time || w.dist)) { c.parts.push({ facts: w, gap: 0 }); c.left -= 64 }
+    if (w.time || w.dist) { c.parts.push({ facts: w, gap: 0 }); c.left -= 64 }
     return cols
   }
   for (const s of w.text.split("\n")) {
@@ -386,7 +398,7 @@ function head(stack, w, word, title, lines) {
 }
 
 // The race: the number of days with the race and its date beside it, smaller when a long workout needs the room.
-const HEAD = 80, MINI = 60, RACE = 34
+const HEAD = 80, MINI = 60
 function raceBar(stack, r, w) {
   stack.addSpacer(4)
   const bar = stack.addStack()
@@ -412,38 +424,22 @@ function raceHead(stack, r, w, mini) {
   raceBar(stack, r, w)
   stack.addSpacer(mini ? 9 : 14)
 }
-function raceLine(stack, r, w) {
-  row(stack, s => {
-    put(s, r.lead, Font.boldRoundedSystemFont(15), INK, 1)
-    s.addSpacer(5)
-    put(s, r.rest, Font.regularRoundedSystemFont(15), GRAY, 1)
-  })
-  raceBar(stack, r, w)
-  stack.addSpacer(RACE - 23)
-}
-
 // The week that holds the shown day. Full: dates, and the minutes under each workout. Slim: letters and drawings only.
 const WEEK = 76, SLIM = 39, HOURS = 32, FULL_FOOT = 10 + WEEK + 8 + HOURS, MID_FOOT = 10 + SLIM + 8 + HOURS, SLIM_FOOT = 10 + SLIM + 14
 function plate(b, d, on) {
   if (on || d === TODAY) b.backgroundColor = color(INK, on ? 0.28 : 0.12)
 }
-function week(stack, v, w, slim, r) {
+function week(stack, v, w, slim) {
   const line = stack.addStack(), first = v.road ? mondayOf(TODAY) : mondayOf(v.day)
   const days = Array.from({ length: 7 }, (_, i) => v.all.filter(x => x.d === first + i)), none = days.every(x => !x.length)
   // A day with 2 workouts is a little wider. Free spacers between the days stretch the week to the edge.
   const wider = slim ? 0 : 10, pairs = days.filter(x => x.length === 2).length
-  const cell = r ? Math.floor((w - 52) / 7) : Math.min(44, Math.floor((w - 48 - pairs * wider) / 7))
+  const cell = Math.min(44, Math.floor((w - 48 - pairs * wider) / 7))
   line.topAlignContent()
-  if (r) {
-    const c = column(line, 44)
-    put(c, r.big, Font.boldRoundedSystemFont(17), INK, 1)
-    put(c, r.unit, Font.regularRoundedSystemFont(13), GRAY, 1)
-    line.addSpacer(8)
-  }
   days.forEach((list, i) => {
     const d = first + i, on = d === v.day, bold = on || d === TODAY, wide = cell + (list.length === 2 ? wider : 0)
     // No fixed height and no free spacer in it: iOS cuts off what stands over a fixed height.
-    if (i && !r) line.addSpacer()
+    if (i) line.addSpacer()
     const c = column(line, wide)
     const size13 = v.big ? 15 : 13, high = v.big ? 20 : 18, icon = v.big ? 16 : 14
     const letter = s => put(s, "MTWTFSS"[i], bold ? Font.boldSystemFont(size13) : Font.regularSystemFont(size13), bold ? INK : GRAY, 1)
@@ -534,8 +530,7 @@ function hours(stack, v, w, slim) {
 function foot(stack, v, w, P) {
   if (!P.week) return
   const slim = P.week === "slim"
-  week(stack, v, w, slim, P.race === "cell" ? P.r : null)
-  if (!P.bars) return
+  week(stack, v, w, slim)
   stack.addSpacer(8)
   hours(stack, v, w, P.bars === "slim")
 }
@@ -555,12 +550,16 @@ function drawBody(stack, c, font, L) {
   }
 }
 
-function frame() {
+function dark() {
   const w = new ListWidget()
   const g = new LinearGradient()
   g.colors = [color("#1F1F1F"), color("#0D0D0D")]
   g.locations = [0, 1]
   w.backgroundGradient = g
+  return w
+}
+function frame() {
+  const w = dark()
   w.setPadding(16, 16, 16, 16)
   w.url = URLScheme.forRunningScript() + "?view=" + TODAY
   w.refreshAfterDate = new Date(Math.min(Date.now() + 30 * 60000, dateOf(TODAY + 1).getTime() + 60000))
@@ -592,16 +591,16 @@ function act(id, v, key, pages) {
   if (id === "today") pick(key, v.start, undefined, 0)
   // It stays in its place for 5 minutes, so that the tap can be taken back there.
   else if (id === "done") { toggle(v.one); pick(key, v.day, v.i, v.page, v.day === v.start ? Date.now() + 5 * 60000 : undefined) }
-  // Medium in My Workout: each workout has its own check, and a second tap on a day goes back.
+  // Medium: each workout has its own check, and a second tap on a day goes back.
   else if (id.startsWith("done:")) { toggle(v.list[Number(id.slice(5))]); pick(key, v.day, undefined, 0, v.day === v.start ? Date.now() + 5 * 60000 : undefined) }
   else if (id.startsWith("road:")) { const d = Number(id.slice(5)); pick(key, d === v.day ? v.start : d, undefined, 0) }
   // A tap on the day that is already shown goes back to its first workout, also when that one is done.
   else if (id.startsWith("day:")) pick(key, Number(id.slice(4)), Number(id.slice(4)) === v.day ? 0 : undefined, 0)
   // The wide button: the pages of this workout, then the other workouts of the day, and round again.
   else if (id === "page") v.page < pages - 1 ? pick(key, v.day, v.i, v.page + 1) : pick(key, v.day, more ? v.i + 1 : 0, 0)
-  // The arrow: the next workout, on this day or a later one, and after the last one back to the start. Medium and large have no wide button, so they show the pages first.
+  // The arrow: the next workout, on this day or a later one, and after the last one back to the start. Large has no wide button, so it shows the pages first.
   else if (id === "next") {
-    if (/^(medium|large)/.test(key) && v.page < pages - 1) pick(key, v.day, v.i, v.page + 1)
+    if (/^large/.test(key) && v.page < pages - 1) pick(key, v.day, v.i, v.page + 1)
     else if (more) pick(key, v.day, v.i + 1, 0)
     else pick(key, v.next.length ? v.next[0].d : v.start, undefined, 0)
   }
@@ -609,22 +608,22 @@ function act(id, v, key, pages) {
 
 // Decides the letters, the pages, and how much room the race and the week get. The coach's text always comes first.
 function plan(v, family, r) {
-  const size = widgetSize(family), W = size.w - 32, H = size.h - 32, two = family === "extraLarge", low = family === "large", medium = family === "medium"
-  const L = { per: two ? 2 : 1, colW: two ? Math.floor((W - 32) / 2) : W, big: !medium, gap: medium ? 7 : 10, title: medium ? 17 : 20 }
+  const size = widgetSize(family), W = size.w - 32, H = size.h - 32, two = family === "extraLarge", low = family === "large"
+  const L = { per: two ? 2 : 1, colW: two ? Math.floor((W - 32) / 2) : W, gap: 10, title: 20 }
   // The buttons beside the title: in large the arrow also counts the pages of the day.
   L.titleW = L.colW - 48 - (low ? (v.day === v.start ? 66 : 106) : 80)
-  if (L.title === 20 && v.one && titleLines(v.one, L) > 1) L.title = 17
-  const base = { W, H, L, two, medium, r, race: "", week: "", bars: "", pages: 1 }
+  if (v.one && titleLines(v.one, L) > 1) L.title = 17
+  const base = { W, H, L, two, r, race: "", week: "", bars: "", pages: 1 }
   const full = { race: r ? "big" : "", week: "full", bars: "full" }, small = race => ({ race: r ? race : "", week: "slim", bars: "slim" }), mid = race => ({ race: r ? race : "", week: "slim", bars: "full" })
-  if (!v.one) return { ...base, cols: [], ...(medium ? small("cell") : full) }
+  if (!v.one) return { ...base, cols: [], ...full }
   // The same picture with a little less air.
   const tight = { ...L, tight: true, gap: 8, title: 17 }
   const fit = (fonts, h, keep, more, per = L.per, letters = L) => {
     for (const font of fonts) { const cols = pour(v.one, font, { ...letters, per }, h, keep); if (cols.length <= per) return { ...base, font, cols, ...more } }
     return null
   }
-  const other = v.list.length > 1 && !medium && !low ? 48 : 0   // the room of the button to the other workouts of the day
-  const big = r ? HEAD : 0, mini = r ? MINI : 0, line = r ? RACE : 0, smaller = { ...full, race: r ? "mini" : "" }
+  const other = v.list.length > 1 && !low ? 48 : 0   // the room of the button to the other workouts of the day
+  const big = r ? HEAD : 0, mini = r ? MINI : 0, smaller = { ...full, race: r ? "mini" : "" }
   if (two) {
     // The workout at the left, the race and the week at the right. A long workout goes on between those two.
     const right = big + FULL_FOOT, got = fit([17, 15], H, [other], full, 1) || fit([17, 15], H, [other, right], full)
@@ -632,26 +631,17 @@ function plan(v, family, r) {
     const cols = pour(v.one, 15, L, H, [48, right])
     return { ...base, font: 15, cols, pages: Math.ceil(cols.length / 2), ...full }
   }
-  if (!medium) {
-    // Large letters matter more than a large header. The race, the week and its progress stay on each page: a longer text gets more pages.
-    const short = H < 300, least = short ? SLIM_FOOT : MID_FOOT, less = short ? small("mini") : mid("mini"), first = low && v.list.length > 1 ? [] : [[[17], big, FULL_FOOT, full]]
-    const tries = [...first, [[17], mini, FULL_FOOT, smaller], ...(first.length ? [[[15], big, FULL_FOOT, full]] : []), [[15], mini, FULL_FOOT, smaller], [[15], mini, FULL_FOOT, { ...smaller, L: tight }],
-      [[17, 15], mini, least, less], [[15], mini, least, { ...less, L: tight }],
-      // In extra large a whole workout on 1 page matters more than the numbers in the bars.
-      ...(low ? [] : [[[15], mini, SLIM_FOOT, small("mini")], [[15], mini, SLIM_FOOT, { ...small("mini"), L: tight }]])]
-    let got = null
-    for (const [fonts, top, below, more] of tries) if (!got) got = fit(fonts, H - top - (other && more.L ? 40 : other), [below], more, 1, more.L || L)
-    if (got) return got
-    const cols = pour(v.one, 15, tight, H - mini - least - (low ? 0 : 40), [0])
-    return { ...base, font: 15, cols, pages: cols.length, ...less, L: tight }
-  }
-  const alone = fit([15, 13], H, [0], {})
-  if (alone) {
-    const left = alone.cols[0].left
-    return left > SLIM_FOOT - 4 ? { ...alone, ...small("cell") } : left > SLIM + 6 ? { ...alone, ...small("cell"), bars: "" } : alone
-  }
-  const cols = pour(v.one, 13, L, H, [0])
-  return { ...base, font: 13, cols, pages: cols.length }
+  // Large letters matter more than a large header. The race, the week and its progress stay on each page: a longer text gets more pages.
+  const short = H < 300, least = short ? SLIM_FOOT : MID_FOOT, less = short ? small("mini") : mid("mini"), first = low && v.list.length > 1 ? [] : [[[17], big, FULL_FOOT, full]]
+  const tries = [...first, [[17], mini, FULL_FOOT, smaller], ...(first.length ? [[[15], big, FULL_FOOT, full]] : []), [[15], mini, FULL_FOOT, smaller], [[15], mini, FULL_FOOT, { ...smaller, L: tight }],
+    [[17, 15], mini, least, less], [[15], mini, least, { ...less, L: tight }],
+    // In extra large a whole workout on 1 page matters more than the numbers in the bars.
+    ...(low ? [] : [[[15], mini, SLIM_FOOT, small("mini")], [[15], mini, SLIM_FOOT, { ...small("mini"), L: tight }]])]
+  let got = null
+  for (const [fonts, top, below, more] of tries) if (!got) got = fit(fonts, H - top - (other && more.L ? 40 : other), [below], more, 1, more.L || L)
+  if (got) return got
+  const cols = pour(v.one, 15, tight, H - mini - least - (low ? 0 : 40), [0])
+  return { ...base, font: 15, cols, pages: cols.length, ...less, L: tight }
 }
 
 function drawTop(w, v, P, page, step, steps) {
@@ -659,7 +649,7 @@ function drawTop(w, v, P, page, step, steps) {
   top.topAlignContent()
   if (one) {
     const bare = P.cols[page * P.L.per].parts.some(p => p.facts)
-    const word = bare && !one.got ? [sayDay(v.day) + (v.day > TODAY + 1 ? ", " + dateText(v.day) : ""), one.did ? meta(one, "") : one.clock].filter(Boolean).join(" · ") : meta(one, sayDay(v.day, SHORT)) + (P.medium && v.list.length > 1 ? ` · ${v.i + 1} of ${v.list.length}` : "")
+    const word = bare && !one.got ? [sayDay(v.day) + (v.day > TODAY + 1 ? ", " + dateText(v.day) : ""), one.did ? meta(one, "") : one.clock].filter(Boolean).join(" · ") : meta(one, sayDay(v.day, SHORT))
     const box = top.addStack()
     box.centerAlignContent()
     head(box, one, word, P.L.title, titleLines(one, P.L))
@@ -684,7 +674,7 @@ function drawTop(w, v, P, page, step, steps) {
     b.backgroundColor = color(INK, 0.12)
     b.cornerRadius = 16
     button(b, "Next", "next", v.day)
-  } else if (v.next.length || v.day !== v.start || v.i < v.list.length - 1 || (P.medium && P.pages > 1)) round(top, "chevron.right", "Next workout", "next", v.day, true)
+  } else if (v.next.length || v.day !== v.start || v.i < v.list.length - 1) round(top, "chevron.right", "Next workout", "next", v.day, true)
   if (v.day !== v.start) { top.addSpacer(8); round(top, "arrow.uturn.backward", "Back", "today", v.start, false) }
 }
 // Goes on to the next page of a long workout, or to the other workouts of the day.
@@ -716,7 +706,7 @@ function drawSmall(v) {
   return w
 }
 
-// ---------- Medium in My Workout: the countdown, the day's workouts, the week, and a slim line for each sport ----------
+// ---------- Medium: the countdown, the day's workouts, the week, and a slim line for each sport ----------
 // The length that a title names, such as "35 min". A long title gives it to the line below.
 const LENGTH = /,?\s*\b(?:\d+\s*min\b|\d+:\d\d\b|\d+(?:\.\d+)?\s*(?:h|hrs?|hours?)\b)/i
 const brief = title => title.replace(LENGTH, "").replace(/\(\s*,?\s*/, "(").replace(/\s*\(\)/, "").trim() || title
@@ -816,7 +806,7 @@ function drawRoad(v, r) {
 }
 
 function drawWidget(v, family, r) {
-  if (family === "medium" && app.garmin) return drawRoad(v, r)
+  if (family === "medium") return drawRoad(v, r)
   if (family === "small") return drawSmall(v)
   const P = plan(v, family, r), page = Math.min(v.page, P.pages - 1), w = frame()
   w.url = URLScheme.forRunningScript() + "?view=" + v.day
@@ -838,36 +828,34 @@ function drawWidget(v, family, r) {
     return w
   }
   // A page of a long workout with room to spare gets the whole week section.
-  if (P.pages > 1 && !P.medium) {
+  if (P.pages > 1) {
     const room = shown[0].left + (P.bars === "slim" ? SLIM_FOOT : MID_FOOT)
     if (room >= FULL_FOOT) { P.week = "full"; P.bars = "full" }
     else if (room >= MID_FOOT) P.bars = "full"
   }
   if (P.race === "big" || P.race === "mini") raceHead(w, r, P.W, P.race === "mini")
-  if (P.race === "line") raceLine(w, r, P.W)
   // Large: the pages of all workouts of the day are counted together.
   const counts = family === "large" ? v.list.map((one, i) => i === v.i ? P.pages : plan({ ...v, one, i }, family, r).pages) : []
   drawTop(w, v, P, page, counts.slice(0, v.i).reduce((n, x) => n + x, 0) + page + 1, counts.reduce((n, x) => n + x, 0))
   w.addSpacer(P.L.gap)
   if (shown[0]) drawBody(w, shown[0], P.font, P.L)
   w.addSpacer()
-  if ((P.pages > 1 || v.list.length > 1) && !P.medium && family !== "large") { pageButton(w, page, P.pages, v, P.L.tight ? 32 : 36); if (P.week) w.addSpacer(P.L.tight ? 8 : 12) }
-  if (P.pages > 1 && P.medium && shown[0].left > 18) put(w, `Page ${page + 1} of ${P.pages}`, Font.regularRoundedSystemFont(13), GRAY, 1)
+  if ((P.pages > 1 || v.list.length > 1) && family !== "large") { pageButton(w, page, P.pages, v, P.L.tight ? 32 : 36); if (P.week) w.addSpacer(P.L.tight ? 8 : 12) }
   foot(w, v, P.W, P)
   return w
 }
 
-async function build(family, parameter, action) {
-  if (!settings.calendarId) return message("Set up your widget", "Open Scriptable and run this script once.")
+async function buildWorkout(family, parameter, action) {
+  if (!settings.calendarId) return message("Set up your widget", "Open Scriptable and run TriGlance once.")
   try {
     const all = await loadWorkouts(!!action), asked = /tomorrow/i.test(parameter), key = family + (asked ? "+1" : ""), r = race()
-    // Medium in My Workout: from 7 PM tomorrow takes the place of today, once all of today is done.
-    const mine = marked(all).filter(w => w.d === TODAY), over = family === "medium" && app.garmin && new Date().getHours() >= 19 && mine.length && mine.every(w => w.did)
+    // Medium: from 7 PM tomorrow takes the place of today, once all of today is done.
+    const mine = marked(all).filter(w => w.d === TODAY), over = family === "medium" && new Date().getHours() >= 19 && mine.length && mine.every(w => w.did)
     const start = asked || over ? TODAY + 1 : TODAY
     let v = viewOf(marked(all), key, start)
     if (action) {
       // The number of pages counts for 2 taps only.
-      const paged = action === "page" || (action === "next" && (family === "medium" || family === "large"))
+      const paged = action === "page" || (action === "next" && family === "large")
       act(action, v, key, paged ? plan(v, family, r).pages : 1)
       v = viewOf(marked(all), key, start)
     }
@@ -892,6 +880,586 @@ function drawLockScreen(all, family) {
   } else w.addText(one ? SPORTS[one.sport].name + (one.did ? " done" : one.time ? " " + one.time : " today") : "No workout today")
   return w
 }
+
+// ---------- Garmin widgets: sleep, overview, load and pace ----------
+// Each is one drawing, scaled to fit the widget. They keep their own names in here, apart from the workout widgets.
+const garminWidgets = (() => {
+const W = 364, H = 170                     // drawing size
+const BLUE = "#3B8CFF", ORANGE = "#F08200", RED = "#E5484D"
+const STAGE = { deep: "#1D55B8", light: "#3B8CFF", rem: "#B65BD6" }
+const SPORT = Object.fromEntries(["swim", "bike", "run", "lift"].map(k => [k, SPORTS[k].color]))
+
+// ----- Data
+function day(offset) {
+  const d = new Date()
+  d.setDate(d.getDate() + offset)
+  const two = n => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+}
+
+async function download(kind) {
+  const get = path => askGarmin(path, 15)
+  if (kind === "load") return { at: Date.now(), load: await getLoads(get) }
+  if (kind === "pace") return { at: Date.now(), pace: await getPaces(get) }
+  const from = day(-6), to = day(0), range = `?startDate=${from}&endDate=${to}`
+  const sleep = await get("/sleep-service/sleep/dailySleepSummariesByDate" + range)
+  const days = await get("/usersummary-service/v2/dailysummaries" + range)
+  let training = null
+  try {
+    // Legs of a triathlon come one by one, so that each counts for its own sport.
+    training = trainingOf(await get(activitiesPath(monday(), to)) || [])
+  } catch (e) {}
+  return { at: Date.now(), sleep: sleep || [], days: days?.data || [], training }
+}
+
+// The week starts on Monday.
+const monday = () => day(-((new Date().getDay() + 6) % 7))
+
+const sportOf = key => { const sport = garminSport(key); return sport === "walk" ? null : sport }
+
+// Swim, bike, run and lift only. Walks and other activities do not count.
+function trainingOf(list) {
+  const parents = new Set(list.map(a => a.parentId).filter(Boolean))
+  return list.filter(a => !parents.has(a.activityId) && a.duration > 0)
+    .map(a => ({ date: String(a.startTimeLocal || "").slice(0, 10), sport: sportOf(String(a.activityType?.typeKey || "").toLowerCase()), sec: a.duration }))
+    .filter(a => a.sport)
+}
+
+async function getActivities(get, from) {
+  const size = 99, all = []
+  for (let page = 0; page < 5; page++) {
+    const list = await get(activitiesPath(from, day(0), page * size)) || []
+    all.push(...list)
+    if (list.length < size) break
+  }
+  return all
+}
+
+// How fast each swim, ride and run of the last 28 days was, in meters per second. Rides under 15 minutes do not count.
+async function getPaces(get) {
+  return (await getActivities(get, day(-27))).map(a => {
+    const sport = sportOf(String(a.activityType?.typeKey || "").toLowerCase()), sec = a.movingDuration > 0 ? a.movingDuration : a.duration
+    const speed = a.averageSpeed > 0 ? a.averageSpeed : a.distance / sec
+    return { sport, speed, dist: a.distance, long: a.duration, start: String(a.startTimeLocal || "").replace(" ", "T") }
+  }).filter(a => ["swim", "bike", "run"].includes(a.sport) && a.dist > 0 && a.speed > 0 && isFinite(a.speed) && (a.sport !== "bike" || a.long >= 900))
+}
+
+// Garmin's load for each workout, for the 28 days of the chart and the 27 days that the first of them looks back on.
+async function getLoads(get) {
+  const all = await getActivities(get, day(-54))
+  // A triathlon has a load as a whole or for each leg: count it once.
+  const has = a => a.activityTrainingLoad > 0
+  const legs = new Set(all.filter(a => a.parentId && has(a)).map(a => a.parentId))
+  return all.filter(a => has(a) && !legs.has(a.activityId))
+    .map(a => ({ date: String(a.startTimeLocal || "").slice(0, 10), v: a.activityTrainingLoad }))
+}
+
+// The last good download is kept on the phone, for when there is no connection.
+async function getData(force, kind) {
+  if (kind === "overviewLarge") {
+    const data = await getData(force, "overview")
+    try {
+      const more = await getData(force, "load")
+      return { ...data, load: more.load, at: Math.min(data.at, more.at), stale: data.stale || more.stale }
+    } catch (e) { return data }
+  }
+  const file = local(`triglance-${kind}.json`)
+  let old = null
+  try { if (fm.fileExists(file)) old = JSON.parse(fm.readString(file)) } catch (e) {}
+  if (!force && old && (old.load || old.pace || old.training !== undefined) && Date.now() - old.at < 10 * 60000) return old
+  try {
+    const data = await download(kind)
+    fm.writeString(file, JSON.stringify(data))
+    return data
+  } catch (e) {
+    if (old && !force) return { ...old, stale: true }
+    throw e
+  }
+}
+
+// ----- Drawing
+const isNum = v => typeof v === "number" && isFinite(v)
+const hm = sec => { const m = Math.round(sec / 60); return `${Math.floor(m / 60)}h ${m % 60}m` }
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const utc = iso => new Date(iso + "T00:00:00Z")
+const HOUR12 = /[ap]\.?m/i.test(new Date().toLocaleTimeString())
+
+function clock(min) {
+  const m = ((Math.round(min) % 1440) + 1440) % 1440, h = Math.floor(m / 60)
+  return `${HOUR12 ? h % 12 || 12 : h}:${String(m % 60).padStart(2, "0")}`
+}
+
+function newCanvas(h = H) {
+  const c = new DrawContext()
+  c.size = new Size(W, h)
+  c.opaque = false
+  c.respectScreenScale = true
+  return c
+}
+
+function text(c, s, x, y, w, font, col, align = "left") {
+  c.setFont(font)
+  c.setTextColor(col)
+  if (align === "right") c.setTextAlignedRight()
+  else if (align === "center") c.setTextAlignedCenter()
+  else c.setTextAlignedLeft()
+  c.drawTextInRect(String(s), new Rect(x, y, w, 60))
+}
+
+function box(c, x, y, w, h, r, col) {
+  const p = new Path()
+  const k = Math.min(r, w / 2, h / 2)
+  p.addRoundedRect(new Rect(x, y, w, h), k, k)
+  c.addPath(p)
+  c.setFillColor(col)
+  c.fillPath()
+}
+
+function shape(c, points, col) {
+  const p = new Path()
+  points.forEach(([x, y], i) => i ? p.addLine(new Point(x, y)) : p.move(new Point(x, y)))
+  p.closeSubpath()
+  c.addPath(p)
+  c.setFillColor(col)
+  c.fillPath()
+}
+
+function line(c, points, width, col) {
+  const p = new Path()
+  points.forEach(([x, y], i) => i ? p.addLine(new Point(x, y)) : p.move(new Point(x, y)))
+  c.addPath(p)
+  c.setStrokeColor(col)
+  c.setLineWidth(width)
+  c.strokePath()
+}
+
+// Part of a ring. Degrees run clockwise from the top.
+function arc(c, cx, cy, r, width, from, to, col, round) {
+  if (to - from < 0.5) return
+  const at = (deg, rad) => [cx + rad * Math.sin(deg * Math.PI / 180), cy - rad * Math.cos(deg * Math.PI / 180)]
+  const n = Math.max(2, Math.ceil((to - from) / 3)), outer = [], inner = []
+  for (let i = 0; i <= n; i++) {
+    const deg = from + (to - from) * i / n
+    outer.push(at(deg, r + width / 2))
+    inner.unshift(at(deg, r - width / 2))
+  }
+  shape(c, outer.concat(inner), col)
+  if (round) for (const deg of [from, to]) {
+    const [x, y] = at(deg, r)
+    c.setFillColor(col)
+    c.fillEllipse(new Rect(x - width / 2, y - width / 2, width, width))
+  }
+}
+
+const ICONS = {
+  moon(c, x, y, s, col) {
+    const pts = []
+    for (let a = -40; a <= 220; a += 10) pts.push([.46 + .46 * Math.cos((a + 0) * Math.PI / 180), .52 + .46 * Math.sin(a * Math.PI / 180)])
+    const [ax, ay] = pts[pts.length - 1], [bx, by] = pts[0]
+    for (let i = 1; i < 12; i++) {
+      const t = i / 12, u = 1 - t
+      pts.push([u * u * ax + 2 * u * t * .52 + t * t * bx, u * u * ay + 2 * u * t * 1.02 + t * t * by])
+    }
+    // turned, so that the crescent opens to the upper right
+    const q = -Math.PI / 5
+    shape(c, pts.map(([a, b]) => [x + s * (.5 + (a - .5) * Math.cos(-q) - (b - .5) * Math.sin(-q)), y + s * (.5 + (a - .5) * Math.sin(-q) + (b - .5) * Math.cos(-q))]), col)
+  },
+  bolt(c, x, y, s, col) {
+    shape(c, [[.62, 0], [.14, .58], [.46, .58], [.36, 1], [.86, .4], [.54, .4]].map(([a, b]) => [x + a * s, y + b * s]), col)
+  },
+  steps(c, x, y, s, col) {
+    c.setFillColor(col)
+    c.fillEllipse(new Rect(x + s * .06, y + s * .02, s * .36, s * .54))
+    c.fillEllipse(new Rect(x + s * .12, y + s * .62, s * .26, s * .22))
+    c.fillEllipse(new Rect(x + s * .56, y + s * .16, s * .36, s * .54))
+    c.fillEllipse(new Rect(x + s * .6, y + s * .76, s * .26, s * .22))
+  },
+  watch(c, x, y, s, col) {
+    arc(c, x + s * .5, y + s * .57, s * .36, s * .13, 0, 360, col)
+    box(c, x + s * .36, y, s * .28, s * .12, s * .05, col)
+    line(c, [[x + s * .5, y + s * .57], [x + s * .5, y + s * .36]], s * .12, col)
+  },
+}
+
+const scoreColor = v => !isNum(v) ? GRAY : v >= 90 ? BLUE : v >= 80 ? GREEN : v >= 60 ? ORANGE : RED
+const scoreWord = v => v >= 90 ? "Excellent" : v >= 80 ? "Good" : v >= 60 ? "Fair" : "Poor"
+const scoreOf = s => s?.sleepScores?.overall?.value
+const forDay = (list, date) => list.find(x => x.calendarDate === date)
+
+function staleNote(data) {
+  const d = new Date(data.at)
+  const old = Date.now() - data.at > 20 * 3600000
+  return "as of " + (old ? WEEKDAYS[d.getDay()] + " " : "") + clock(d.getHours() * 60 + d.getMinutes())
+}
+
+// ----- Sleep: last night, with a small week beside it
+function drawSleep(data) {
+  const c = newCanvas()
+  const week = [-6, -5, -4, -3, -2, -1, 0].map(i => {
+    const date = day(i), s = forDay(data.sleep, date)
+    return { date, sec: s?.sleepTimeSeconds || 0, s }
+  })
+  const night = week[6], slept = week.filter(n => n.sec)
+  const score = night.sec ? scoreOf(night.s) : null
+
+  text(c, "Sleep", 16, 12, 100, Font.semiboldSystemFont(15), color(INK))
+  const avg = data.stale ? staleNote(data) : slept.length ? "7-day avg " + hm(slept.reduce((a, n) => a + n.sec, 0) / slept.length) : ""
+  text(c, avg, 180, 13, 168, Font.mediumRoundedSystemFont(13), color(GRAY), "right")
+
+  // Last night
+  if (night.sec) {
+    const known = isNum(score), beside = !known ? 16 : score >= 100 ? 108 : 82
+    if (known) text(c, Math.round(score), 16, 39, 100, Font.boldRoundedSystemFont(48), color(INK))
+    if (known) text(c, scoreWord(score), beside, 49, 90, Font.semiboldSystemFont(15), color(scoreColor(score)))
+    text(c, hm(night.sec), beside, known ? 69 : 56, 90, Font.mediumRoundedSystemFont(known ? 15 : 24), color(known ? GRAY : INK))
+  } else {
+    text(c, "No sleep yet", 16, 58, 160, Font.semiboldSystemFont(17), color(GRAY))
+  }
+
+  // Seven nights, by length
+  const left = 208, colW = 20, foot = 86, tall = 42
+  const most = Math.max(8 * 3600, ...week.map(n => n.sec))
+  week.forEach((n, i) => {
+    const mid = left + colW * (i + 0.5), h = n.sec ? Math.max(10, n.sec / most * tall) : 3, now = i === 6
+    box(c, mid - 5, foot - h, 10, h, 5, !n.sec ? color(INK, 0.16) : now ? color(BLUE) : color(BLUE, 0.38))
+    text(c, WEEKDAYS[utc(n.date).getUTCDay()][0], mid - 10, 91, 20, now ? Font.boldSystemFont(11) : Font.regularSystemFont(11), color(now ? INK : GRAY), "center")
+  })
+
+  // Last night's stages
+  const parts = night.sec ? [["deep", "Deep", night.s.deepSleepSeconds], ["light", "Light", night.s.lightSleepSeconds], ["rem", "REM", night.s.remSleepSeconds]].filter(p => p[2] > 0) : []
+  const total = parts.reduce((a, p) => a + p[2], 0), room = W - 32 - 3 * (parts.length - 1)
+  if (!total) box(c, 16, 120, W - 32, 8, 4, color(INK, 0.16))
+  let x = 16
+  parts.forEach(([k, name, sec], i) => {
+    const w = sec / total * room, lx = 16 + i * 120
+    box(c, x, 120, w, 8, 4, color(STAGE[k]))
+    x += w + 3
+    c.setFillColor(color(STAGE[k]))
+    c.fillEllipse(new Rect(lx, 141, 7, 7))
+    text(c, `${name} ${hm(sec)}`, lx + 12, 136.5, 105, Font.mediumRoundedSystemFont(12), color(GRAY))
+  })
+  return c.getImage()
+}
+
+// ----- Overview: four tiles
+function drawOverview(data) {
+  const c = newCanvas()
+  drawToday(c, data)
+  return c.getImage()
+}
+
+// Only draws: getImage() empties the canvas, so it is called once, when the whole picture is done.
+function drawToday(c, data) {
+  const d = data.days.filter(x => x.calendarDate && isNum(x.movement?.steps?.value))
+    .sort((a, b) => a.calendarDate < b.calendarDate ? 1 : -1)[0]
+  const date = d?.calendarDate || day(0), u = utc(date)
+  const s = forDay(data.sleep, date)
+
+  text(c, `${WEEKDAYS[u.getUTCDay()]}, ${MONTHS[u.getUTCMonth()]} ${u.getUTCDate()}`, 16, 11, 150, Font.semiboldSystemFont(15), color(INK))
+  const rest = d?.heartRate?.restingValue
+  const note = data.stale ? staleNote(data) : isNum(rest) ? `Resting HR ${rest}` : ""
+  text(c, note, 200, 12, 148, Font.mediumRoundedSystemFont(13), color(GRAY), "right")
+
+  const gap = 8, tw = (W - 32 - gap * 3) / 4, ty = 38, th = 120, r = 23, lw = 5
+  const tile = (i, icon, name, detail, value, size, ring) => {
+    const x = 16 + i * (tw + gap), cx = x + tw / 2, cy = ty + 52
+    box(c, x, ty, tw, th, 14, color(INK, 0.08))
+    ICONS[icon](c, cx - 6.5, ty + 8, 13, color(GRAY))
+    ring(cx, cy)
+    text(c, value, x, cy - size * 0.6, tw, Font.boldRoundedSystemFont(size), color(value === "–" ? GRAY : INK), "center")
+    text(c, name, x, ty + 84, tw, Font.semiboldSystemFont(11), color(INK), "center")
+    text(c, detail, x, ty + 99, tw, Font.mediumRoundedSystemFont(10), color(GRAY), "center")
+  }
+  const track = (cx, cy, a = 0, b = 360) => arc(c, cx, cy, r, lw, a, b, color("#474749"), b - a < 360)
+
+  const score = scoreOf(s)
+  tile(0, "moon", "Sleep", s?.sleepTimeSeconds ? hm(s.sleepTimeSeconds) : "No sleep yet", isNum(score) ? Math.round(score) : "–", 18, (cx, cy) => {
+    const parts = [["deep", s?.deepSleepSeconds], ["light", s?.lightSleepSeconds], ["rem", s?.remSleepSeconds]].filter(p => p[1] > 0)
+    const total = parts.reduce((a, p) => a + p[1], 0)
+    if (!total) return track(cx, cy)
+    let at = 0
+    for (const [k, sec] of parts) {
+      const sweep = sec / total * 360
+      arc(c, cx, cy, r, lw, at + 2, at + sweep - 2, color(STAGE[k]))
+      at += sweep
+    }
+  })
+
+  const bb = d?.bodyBattery?.latestValue, up = d?.bodyBattery?.chargedValue
+  tile(1, "bolt", "Body Battery", isNum(up) ? `+${up} charged` : "of 100", isNum(bb) ? bb : "–", 18, (cx, cy) => {
+    track(cx, cy, -140, 140)
+    if (isNum(bb) && bb > 0) arc(c, cx, cy, r, lw, -140, -140 + 280 * Math.min(1, bb / 100), color(bb <= 25 ? ORANGE : BLUE), true)
+  })
+
+  const steps = d?.movement?.steps?.value, goal = d?.movement?.steps?.goal
+  const commas = n => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ",")
+  const shown = !isNum(steps) ? "–" : steps >= 10000 ? (steps / 1000).toFixed(1) + "k" : commas(steps)
+  tile(2, "steps", "Steps", goal > 0 ? "of " + commas(goal) : "today", shown, 13, (cx, cy) => {
+    track(cx, cy)
+    if (goal > 0 && steps > 0) arc(c, cx, cy, r, lw, 0, 360 * Math.min(1, steps / goal), color(steps >= goal ? GREEN : ORANGE), steps < goal)
+  })
+
+  const week = data.training && data.training.filter(a => a.date >= monday())
+  const sec = week ? week.reduce((a, x) => a + x.sec, 0) : 0
+  const time = !week ? "–" : !sec ? "0h" : sec < 3570 ? Math.max(1, Math.round(sec / 60)) + "m" : (sec / 3600).toFixed(1) + "h"
+  tile(3, "watch", "Training", week ? "this week" : "No data", time, 14, (cx, cy) => {
+    const parts = Object.keys(SPORT).map(k => [k, (week || []).filter(a => a.sport === k).reduce((a, x) => a + x.sec, 0)]).filter(p => p[1] > 0)
+    if (!parts.length) return track(cx, cy)
+    if (parts.length === 1) return arc(c, cx, cy, r, lw, 0, 360, color(SPORT[parts[0][0]]))
+    let at = 0
+    for (const [k, t] of parts) {
+      const sweep = t / sec * 360, trim = Math.min(2, sweep / 4)
+      arc(c, cx, cy, r, lw, at + trim, at + sweep - trim, color(SPORT[k]))
+      at += sweep
+    }
+  })
+}
+
+// ----- Large overview: the four tiles, this week by day and sport, and the training load
+function drawOverviewLarge(data) {
+  const c = newCanvas(382), x0 = 16, w = W - 32, bx = 166, bw = 166
+  drawToday(c, data)
+  const title = (s, y) => text(c, s, x0 + 12, y + 10, 140, Font.semiboldSystemFont(13), color(INK))
+  const short = sec => !sec ? "–" : sec < 3570 ? Math.max(1, Math.round(sec / 60)) + "m" : (sec / 3600).toFixed(1) + "h"
+
+  // This week, Monday to Sunday
+  const y = 166, mon = -((new Date().getDay() + 6) % 7), list = (data.training || []).filter(a => a.date >= monday())
+  box(c, x0, y, w, 110, 14, color(INK, 0.08))
+  title("This week", y)
+  if (!data.training) text(c, "No data", bx, y + 46, bw, Font.semiboldSystemFont(13), color(GRAY), "center")
+  else {
+    const sum = f => list.filter(f).reduce((a, x) => a + x.sec, 0)
+    Object.entries({ swim: "Swim", bike: "Bike", run: "Run", lift: "Strength" }).forEach(([k, name], i) => {
+      const ry = y + 32 + i * 17.5, sec = sum(a => a.sport === k)
+      c.setFillColor(color(SPORT[k], sec ? 1 : 0.4))
+      c.fillEllipse(new Rect(x0 + 12, ry + 4, 7, 7))
+      text(c, name, x0 + 25, ry, 60, Font.regularSystemFont(12), color(GRAY))
+      text(c, short(sec), x0 + 76, ry, 46, Font.semiboldRoundedSystemFont(12), color(sec ? INK : GRAY), "right")
+    })
+    const col = bw / 7, foot = y + 86, tall = 66, days = [0, 1, 2, 3, 4, 5, 6].map(i => day(mon + i))
+    const most = Math.max(3600, ...days.map(d => sum(a => a.date === d)))
+    days.forEach((d, i) => {
+      const mid = bx + col * (i + 0.5), now = d === day(0), parts = Object.keys(SPORT).map(k => [k, sum(a => a.sport === k && a.date === d)]).filter(p => p[1])
+      if (!parts.length) box(c, mid - 6, foot - 3, 12, 3, 1.5, color(INK, 0.16))
+      let at = foot
+      parts.forEach(([k, sec]) => {
+        const h = Math.max(4, sec / most * (tall - 2 * (parts.length - 1)))
+        box(c, mid - 6, at - h, 12, h, 3, color(SPORT[k]))
+        at -= h + 2
+      })
+      text(c, "MTWTFSS"[i], mid - 10, foot + 5, 20, now ? Font.boldSystemFont(11) : Font.regularSystemFont(11), color(now ? INK : GRAY), "center")
+    })
+  }
+
+  // Training load: today's number on a scale with the optimal range in green
+  const ly = 284
+  box(c, x0, ly, w, 86, 14, color(INK, 0.08))
+  title("Training load", ly)
+  const now = data.load && loadDays(data.load)[27]
+  if (!now || !now.chronic) text(c, "No data", bx, ly + 34, bw, Font.semiboldSystemFont(13), color(GRAY), "center")
+  else {
+    const [word, hue] = loadStatus(now), end = Math.max(now.high * 1.3, now.acute * 1.1), px = v => bx + bw * v / end, by = ly + 40
+    text(c, Math.round(now.acute), x0 + 12, ly + 27, 110, Font.boldRoundedSystemFont(28), color(INK))
+    text(c, word, x0 + 12, ly + 61, 110, Font.semiboldSystemFont(12), color(hue))
+    box(c, bx, by, bw, 8, 4, color(INK, 0.16))
+    box(c, px(now.low), by, px(now.high) - px(now.low), 8, 4, color(GREEN))
+    c.setFillColor(color("#1A1A1A"))
+    c.fillEllipse(new Rect(px(now.acute) - 9, by - 5, 18, 18))
+    c.setFillColor(color(INK))
+    c.fillEllipse(new Rect(px(now.acute) - 6.5, by - 2.5, 13, 13))
+    const f = Font.regularSystemFont(11)
+    text(c, `Optimal ${Math.round(now.low)}–${Math.round(now.high)}`, bx, by + 18, bw, f, color(GRAY), "right")
+  }
+  return c.getImage()
+}
+
+const loadStatus = d => {
+  const ratio = d.chronic ? d.acute / d.chronic : 0
+  return !d.chronic ? ["No status", GRAY] : ratio < 0.8 ? ["Low", BLUE] : ratio < 1.5 ? ["Optimal", GREEN] : ratio < 2 ? ["High", ORANGE] : ["Very high", RED]
+}
+
+// ----- Training load: four weeks, as in Garmin Connect
+// Garmin publishes no formula, so this is an estimate, fitted to a chart in Garmin Connect:
+// acute = the last 10 days, each counting a tenth less than the day after it, scaled to a week.
+// chronic = an average week over the last 28 days. Optimal = 0.8 to 1.5 times chronic.
+function loadDays(list) {
+  const sum = {}
+  for (const a of list) sum[a.date] = (sum[a.date] || 0) + a.v
+  const on = i => sum[day(i)] || 0
+  return Array.from({ length: 28 }, (_, n) => {
+    let acute = 0, chronic = 0
+    for (let k = 0; k < 10; k++) acute += on(n - 27 - k) * (10 - k) / 10 * 7 / 5.5
+    for (let k = 0; k < 28; k++) chronic += on(n - 27 - k) / 4
+    return { acute, low: chronic * 0.8, high: chronic * 1.5, chronic }
+  })
+}
+
+function drawLoad(data) {
+  const c = newCanvas(), days = loadDays(data.load), now = days[27], ratio = now.chronic ? now.acute / now.chronic : 0
+  text(c, "Training load", 16, 12, 140, Font.semiboldSystemFont(15), color(INK))
+  const note = data.stale ? staleNote(data) : now.chronic ? `Optimal ${Math.round(now.low)}–${Math.round(now.high)}` : ""
+  text(c, note, 180, 13, 168, Font.mediumRoundedSystemFont(13), color(GRAY), "right")
+  if (!days.some(d => d.chronic)) {
+    text(c, "No training load in the last 4 weeks", 16, 78, W - 32, Font.semiboldSystemFont(15), color(GRAY), "center")
+    return c.getImage()
+  }
+
+  const [word, hue] = loadStatus(now)
+  const shown = Math.round(now.acute)
+  text(c, shown, 16, 52, 104, Font.boldRoundedSystemFont(shown > 999 ? 34 : 42), color(INK))
+  text(c, word, 17, 103, 100, Font.semiboldSystemFont(15), color(hue))
+  if (now.chronic) text(c, `Ratio ${ratio.toFixed(1)}`, 17, 123, 100, Font.mediumRoundedSystemFont(13), color(GRAY))
+
+  // The chart
+  const x0 = 124, x1 = 318, y0 = 134, y1 = 44
+  const most = Math.max(...days.map(d => Math.max(d.acute, d.high)))
+  const step = [25, 50, 100, 200, 250, 500, 1000, 2000].find(n => most / n <= 3) || 5000
+  const top = Math.max(1, Math.ceil(most / step)) * step
+  const px = i => x0 + (x1 - x0) * i / 27, py = v => y0 - (y0 - y1) * v / top
+  for (let v = 0; v <= top; v += step) {
+    line(c, [[x0, py(v)], [x1, py(v)]], 0.7, color(INK, 0.16))
+    text(c, v, x1 + 4, py(v) - 6.5, 28, Font.regularSystemFont(10), color(GRAY), "right")
+  }
+  shape(c, days.map((d, i) => [px(i), py(d.high)]).concat(days.map((d, i) => [px(i), py(d.low)]).reverse()), color(GREEN, 0.55))
+  line(c, days.map((d, i) => [px(i), py(d.acute)]), 1.8, color(INK))
+  const dot = (i, r) => {
+    c.setFillColor(color(INK))
+    c.fillEllipse(new Rect(px(i) - r, py(days[i].acute) - r, r * 2, r * 2))
+  }
+  days.forEach((d, i) => dot(i, i === 27 ? 4 : 2))
+  const f = Font.regularSystemFont(10), start = utc(day(-27))
+  text(c, `${MONTHS[start.getUTCMonth()]} ${start.getUTCDate()}`, x0 - 4, 141, 60, f, color(GRAY))
+  text(c, "Today", x1 - 56, 141, 60, f, color(GRAY), "right")
+  return c.getImage()
+}
+
+// ----- Pace: each swim, ride and run of four weeks
+// Miles and yards where the device's region uses them.
+function unitsOf() {
+  const region = (Device.locale().match(/[_-]([A-Z]{2})(?![A-Za-z])/) || [])[1]
+  const pace = (meters) => v => { const t = Math.round(meters / v); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}` }
+  const miles = ["US", "GB", "LR", "MM"].includes(region)
+  return {
+    swim: region === "US" ? ["/100 yd", pace(91.44)] : ["/100 m", pace(100)],
+    bike: miles ? ["mph", v => (v * 2.236936).toFixed(1)] : ["km/h", v => (v * 3.6).toFixed(1)],
+    run: miles ? ["/mi", pace(1609.344)] : ["/km", pace(1000)],
+  }
+}
+
+function sportPicture(c, sport, x, y, s, col) {
+  const at = list => list.map(([a, b]) => [x + a * s, y + b * s]), w = s * 0.11
+  const disc = (a, b, r) => { c.setFillColor(col); c.fillEllipse(new Rect(x + (a - r) * s, y + (b - r) * s, r * 2 * s, r * 2 * s)) }
+  if (sport === "swim") {
+    disc(0.8, 0.22, 0.12)
+    line(c, at([[0.12, 0.3], [0.42, 0.16], [0.66, 0.48]]), w, col)
+    for (const h of [0.62, 0.86]) line(c, at(Array.from({ length: 17 }, (_, i) => [i / 16, h + 0.06 * Math.sin(i / 16 * Math.PI * 4)])), w, col)
+  } else if (sport === "bike") {
+    for (const a of [0.2, 0.8]) arc(c, x + a * s, y + 0.68 * s, s * 0.17, w, 0, 360, col)
+    line(c, at([[0.2, 0.68], [0.36, 0.36], [0.68, 0.36], [0.48, 0.68], [0.2, 0.68]]), w * 0.9, col)
+    line(c, at([[0.36, 0.36], [0.48, 0.68]]), w * 0.9, col)
+    line(c, at([[0.8, 0.68], [0.64, 0.2], [0.78, 0.2]]), w * 0.9, col)
+    line(c, at([[0.28, 0.27], [0.44, 0.27]]), w, col)
+  } else {
+    disc(0.66, 0.13, 0.12)
+    line(c, at([[0.56, 0.3], [0.44, 0.58], [0.64, 0.72], [0.58, 0.98]]), w * 1.2, col)
+    line(c, at([[0.44, 0.58], [0.32, 0.8], [0.08, 0.8]]), w * 1.2, col)
+    line(c, at([[0.18, 0.5], [0.3, 0.32], [0.56, 0.3], [0.7, 0.48], [0.9, 0.46]]), w, col)
+  }
+}
+
+function drawPace(data) {
+  const tall = 382, c = newCanvas(tall), units = unitsOf(), gap = 8, cw = W - 24, ch = (tall - 24 - gap * 2) / 3
+  const from = utc(day(-27)).getTime(), span = 28 * 86400000
+  ;[["swim", "Swim", "No swims"], ["bike", "Bike", "No rides"], ["run", "Run", "No runs"]].forEach(([sport, name, none], n) => {
+    const x = 12, top = 12 + n * (ch + gap), col = SPORT[sport], [unit, say] = units[sport]
+    const list = data.pace.filter(a => a.sport === sport).map(a => ({ ...a, t: (Date.parse(a.start + "Z") - from) / span }))
+      .filter(a => a.t >= 0 && a.t <= 1).sort((a, b) => a.t - b.t)
+    box(c, x, top, cw, ch, 16, color(col, 0.17))
+    sportPicture(c, sport, x + 12, top + 13, 17, color(col))
+    text(c, name, x + 35, top + 13, 60, Font.semiboldSystemFont(14), color(INK))
+    if (!list.length) return text(c, none + " in the last 4 weeks", x + 100, top + ch / 2 - 9, cw - 112, Font.mediumSystemFont(13), color(GRAY), "center")
+
+    // The average over all of the distance, so a long workout counts for more than a short one.
+    const mean = list.reduce((a, p) => a + p.dist, 0) / list.reduce((a, p) => a + p.dist / p.speed, 0)
+    text(c, say(mean), x + 12, top + 41, 96, Font.boldRoundedSystemFont(28), color(INK))
+    text(c, data.stale ? staleNote(data) : `avg ${unit}`, x + 12, top + 76, 96, Font.regularSystemFont(12), color(GRAY))
+
+    // Higher is faster. Pace is plotted as pace, speed as speed.
+    const isSpeed = sport === "bike", val = p => isSpeed ? p.speed : -1 / p.speed, back = v => isSpeed ? v : -1 / v, all = list.map(val)
+    const mid = (Math.max(...all) + Math.min(...all)) / 2, half = Math.max((Math.max(...all) - Math.min(...all)) * 0.6, Math.abs(mid) * 0.06)
+    const x0 = x + 146, x1 = x + cw - 16, y1 = top + 17, y0 = top + ch - 28, f = Font.regularSystemFont(10)
+    const px = t => x0 + (x1 - x0) * t, py = v => (y0 + y1) / 2 - (v - mid) / half * (y0 - y1) / 2
+    for (const v of [mid + half, mid, mid - half]) {
+      line(c, [[x0, py(v)], [x1, py(v)]], 0.7, color(INK, 0.14))
+      text(c, say(back(v)), x0 - 40, py(v) - 6.5, 34, f, color(GRAY), "right")
+    }
+    const label = i => { const d = utc(day(i)); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}` }
+    text(c, label(-27), x0, y0 + 6, 50, f, color(GRAY))
+    text(c, label(-13), (x0 + x1) / 2 - 25, y0 + 6, 50, f, color(GRAY), "center")
+    text(c, "Today", x1 - 50, y0 + 6, 50, f, color(GRAY), "right")
+
+    const pts = list.map(p => [px(p.t), py(val(p))]), last = pts.length - 1
+    if (last > 0) {
+      shape(c, [...pts, [pts[last][0], y0], [pts[0][0], y0]], color(col, 0.22))
+      // One piece at a time: a sharp turn in a single line would grow a spike.
+      for (let i = 1; i <= last; i++) line(c, [pts[i - 1], pts[i]], 2, color(col))
+    }
+    pts.forEach(([a, b], i) => {
+      const r = i === last ? 4 : 2.8
+      c.setFillColor(color(i === last ? INK : col))
+      c.fillEllipse(new Rect(a - r, b - r, r * 2, r * 2))
+    })
+  })
+  return c.getImage()
+}
+
+// The widgets, by the word that picks them.
+const DRAW = { sleep: drawSleep, overview: drawOverview, overviewLarge: drawOverviewLarge, load: drawLoad, pace: drawPace }
+const sizeOf = kind => kind === "pace" || kind === "overviewLarge" ? "large" : "medium"
+
+// ----- Widget
+function notice(words) {
+  const w = dark(), t = w.addText(words)
+  t.font = Font.semiboldSystemFont(13)
+  t.textColor = color(INK)
+  t.minimumScaleFactor = 0.7
+  return w
+}
+
+async function build(kind, force) {
+  let w
+  try {
+    const data = await getData(force, kind)
+    w = dark()
+    w.setPadding(0, 0, 0, 0)
+    const image = w.addImage(DRAW[kind](data))
+    image.applyFittingContentMode()
+    image.centerAlignImage()
+  } catch (e) {
+    w = notice(e.message)
+  }
+  w.refreshAfterDate = new Date(Date.now() + 30 * 60000)
+  return w
+}
+
+// Draws each widget once with made-up numbers, and throws if anything is wrong.
+function check() {
+  const list = (f, n) => Array.from({ length: n }, (_, i) => f(day(i - n + 1), i))
+  const full = {
+    at: Date.now(),
+    sleep: list((calendarDate, i) => ({ calendarDate, sleepTimeSeconds: 27000 + i * 600, deepSleepSeconds: 5000, lightSleepSeconds: 15000, remSleepSeconds: 7000, sleepScores: { overall: { value: 55 + i * 7 } } }), 7),
+    days: [{ calendarDate: day(0), movement: { steps: { value: 6000, goal: 9000 } }, heartRate: { restingValue: 50 }, bodyBattery: { latestValue: 40, chargedValue: 60 } }],
+    training: Object.keys(SPORT).map(sport => ({ date: day(0), sport, sec: 3000 })),
+    load: list((date, i) => ({ date, v: i % 3 * 60 }), 55),
+    pace: ["swim", "bike", "run"].flatMap((sport, n) => list((date, i) => ({ sport, speed: n * 3 + 1 + i % 4 / 9, dist: 2000, long: 2000, start: date + "T07:00:00" }), 28 - n * 27 / 2 | 0)),
+  }
+  const none = { at: Date.now(), sleep: [], days: [], training: null, load: [], pace: [] }
+  for (const kind in DRAW) for (const data of [full, none, { ...full, stale: true }]) if (!DRAW[kind](data)) throw new Error("No picture for " + kind)
+  if (!(loadDays(full.load)[27].acute > 0) || !sportOf("lap_swimming")) throw new Error("Wrong numbers")
+  notice("Test")
+}
+return { build, check, notice, sizeOf }
+})()
 
 // ---------- The full workout, in Scriptable ----------
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
@@ -987,19 +1555,30 @@ async function openPage(day) {
 async function askKey() {
   const a = new Alert()
   a.title = "Garmin key"
-  a.message = "Paste your key from Garmin's Personal API page. It stays on this device. Your other Garmin widgets use the same key."
+  a.message = "Paste your key from Garmin's Personal API page. It stays on this device and is sent only to Garmin.\n\nNo key yet? Open the page, create one and copy it. Garmin shows it only once. Then run TriGlance again and choose " + (hasKey() ? "Replace Garmin key." : "Connect Garmin.")
   a.addSecureTextField("Key")
   a.addAction("Save")
+  a.addAction("Open Garmin's key page")
   a.addCancelAction("Cancel")
-  if (await a.present() < 0) return
+  const n = await a.present()
+  if (n < 0) return
+  if (n === 1) return Safari.open(KEY_PAGE)
   const typed = a.textFieldValue(0).trim()
   if (!typed) return
   Keychain.set(KEY, typed)
   if (Keychain.contains(TOKEN)) Keychain.remove(TOKEN)
   await showGarmin()
 }
+async function offerGarmin() {
+  const a = new Alert()
+  a.title = "Do you use Garmin?"
+  a.message = "This is optional. With your own Garmin key, TriGlance checks off your workouts and adds widgets for sleep, your day, training load and pace. You can also connect it later."
+  a.addAction("Connect Garmin")
+  a.addCancelAction("Not now")
+  if (await a.present() === 0) await askKey()
+}
 async function showGarmin() {
-  const g = await loadGarmin(false, true), list = matched(await readPlan(false), g.list)
+  const g = await loadGarmin(false, true), list = settings.calendarId ? matched(await readPlan(false), g.list) : []
   const lines = g.list.map(a => SHORT[(a.d + 3) % 7] + " " + SPORTS[a.sport].name + ": " + [span(Math.max(1, Math.round(a.sec / 60))), distanceOf(a.sport, a.meters)].filter(Boolean).join(", "))
   const done = list.filter(w => w.auto).map(w => SHORT[(w.d + 3) % 7] + " " + w.title)
   await tell(g.error ? "Garmin didn't load" : "Garmin this week", [g.error || "", "Recorded:\n" + (lines.join("\n") || "Nothing yet"), "Checked off:\n" + (done.join("\n") || "Nothing yet")].filter(Boolean).join("\n\n"))
@@ -1010,22 +1589,74 @@ async function checkUpdates() {
   await tell(said === "new" ? "Updated" : said === "same" ? "Up to date" : "No update now", words + (app.version ? "\n\nVersion " + app.version() : ""))
 }
 
-async function menu() {
-  const portrait = typeof new ListWidget().presentExtraLargePortrait === "function"
-  const items = [["Open my workouts", () => openPage(TODAY)],
-    app.garmin ? ["Preview medium", async () => (await build("medium", "")).presentMedium()] : null,
-    ["Preview large", async () => (await build("large", "")).presentLarge()],
-    Device.isPad() ? ["Preview extra large", async () => (await build("extraLarge", "")).presentExtraLarge()] :
-      portrait ? ["Preview extra large", async () => (await build("extraLargePortrait", "")).presentExtraLargePortrait()] : null,
-    ["Change race", chooseRace], ["Change calendar", chooseCalendar],
-    app.garmin ? ["Garmin this week", showGarmin] : null, app.garmin ? ["Garmin key", askKey] : null, app.update ? ["Check for updates", checkUpdates] : null].filter(Boolean)
-  const a = new Alert(), r = race()
-  a.title = app.title
-  a.message = [r ? r.lead + " " + r.rest : "", app.version ? "Version " + app.version() : ""].filter(Boolean).join("\n")
+// Puts a copy of TriGlance.js in Scriptable's list for each Garmin widget, so that people pick it under Script and type nothing.
+const COPIES = ["TriGlance Sleep", "TriGlance Overview", "TriGlance Load", "TriGlance Pace"]
+function addCopies() {
+  const own = Script.name() + ".js"
+  for (const from of ["iCloud", "local"]) {
+    let files, dir, text
+    try {
+      files = FileManager[from]()
+      dir = files.documentsDirectory()
+      if (!files.fileExists(files.joinPath(dir, own))) continue
+      text = files.readString(files.joinPath(dir, own))
+    } catch (e) { continue }
+    if (!text || !text.includes("triglance-core.js")) continue
+    const kept = []
+    for (const name of COPIES) {
+      const path = files.joinPath(dir, name + ".js")
+      if (name + ".js" === own) continue
+      if (files.fileExists(path) && !files.readString(path).includes("triglance-core.js")) kept.push(name)  // someone else's script
+      else files.writeString(path, text)
+    }
+    return "In Edit Widget, tap Script and pick " + COPIES.filter(n => !kept.includes(n)).join(", ") + ". Leave Parameter empty." + (kept.length ? "\n\nNot added, because you already have another script with that name: " + kept.join(", ") + "." : "")
+  }
+  return ""
+}
+async function showCopies() {
+  const added = addCopies()
+  await tell(added ? "Added" : "Not added", added || "This script's file wasn't found. You can still type sleep, overview, load or pace as the Parameter in Edit Widget.")
+}
+
+async function choose(title, words, items, close) {
+  const a = new Alert()
+  a.title = title
+  a.message = words
   for (const [name] of items) a.addAction(name)
-  a.addCancelAction("Close")
+  a.addCancelAction(close)
   const n = await a.presentSheet()
   if (n >= 0) await items[n][1]()
+}
+async function previews() {
+  const portrait = typeof new ListWidget().presentExtraLargePortrait === "function"
+  const garmin = (name, kind) => [name, async () => { const w = await garminWidgets.build(kind, true); await (garminWidgets.sizeOf(kind) === "large" ? w.presentLarge() : w.presentMedium()) }]
+  await choose("Preview", "", [["Workout, medium", async () => (await buildWorkout("medium", "")).presentMedium()],
+    ["Workout, large", async () => (await buildWorkout("large", "")).presentLarge()],
+    ...(Device.isPad() ? [["Workout, extra large", async () => (await buildWorkout("extraLarge", "")).presentExtraLarge()]] :
+      portrait ? [["Workout, extra large", async () => (await buildWorkout("extraLargePortrait", "")).presentExtraLargePortrait()]] : []),
+    ...(hasKey() ? [garmin("Sleep", "sleep"), garmin("Overview, medium", "overview"), garmin("Overview, large", "overviewLarge"), garmin("Training load", "load"), garmin("Pace", "pace")] : [])], "Close")
+}
+async function menu() {
+  const r = race(), key = hasKey()
+  await choose("TriGlance", [r ? r.lead + " " + r.rest : "", app.version ? "Version " + app.version() : ""].filter(Boolean).join("\n"), [
+    ...(settings.calendarId ? [["Open my workouts", () => openPage(TODAY)]] : []), ["Preview a widget", previews],
+    ["Change race", chooseRace], [settings.calendarId ? "Change calendar" : "Choose calendar", chooseCalendar],
+    ...(key ? [["Garmin this week", showGarmin], ["Add Garmin widgets to the Script list", showCopies], ["Replace Garmin key", askKey]] : [["Connect Garmin", askKey]]),
+    ...(app.update ? [["Check for updates", checkUpdates]] : [])], "Close")
+}
+// The first run: the calendar, the race, and Garmin for those who want it.
+async function setUp() {
+  if (await chooseCalendar()) await chooseRace()
+  if (!hasKey()) await offerGarmin()
+  settings.ready = true
+  save()
+  if (settings.calendarId) await (await buildWorkout("large", "")).presentLarge()
+}
+async function welcome() {
+  const r = race()
+  save()
+  await tell("Welcome to TriGlance", "Your settings came along from the older widgets.\n\n" + ["Calendar: " + (/^webcal|^https?:/i.test(settings.calendarTitle) ? "TrainingPeaks" : settings.calendarTitle),
+    "Race: " + (r ? r.name + ", " + dateText(r.day) : "none"), "Garmin: " + (hasKey() ? "connected" : "not connected")].join("\n"))
 }
 
 // ---------- Start ----------
@@ -1039,25 +1670,29 @@ if (app.check) {
     for (const x of [r, null]) drawWidget(viewOf(week, "test", start), family, x)
   drawLockScreen(week, "accessoryRectangular")
   page(week, TODAY)
+  garminWidgets.check()
   return true
 }
+// Which widget: the Parameter says so, or the name of the script, such as "TriGlance Sleep". Otherwise it is the workout.
+const pickFrom = words => (String(words || "").toLowerCase().match(/\b(sleep|overview|load|pace)\b/) || [""])[0]
 if (config.runsInWidget || config.runsInAccessoryWidget) {
-  const family = config.widgetFamily || "large"
+  const family = config.widgetFamily || "large", typed = String(args.widgetParameter || "").trim()
+  let kind = typed ? pickFrom(typed) : pickFrom(Script.name())
   if (family.startsWith("accessory")) {
     let all = []
     try { all = marked(await loadWorkouts()) } catch (e) {}
     Script.setWidget(drawLockScreen(all, family))
-  } else Script.setWidget(await build(family, args.widgetParameter || "", args.widgetAction && args.widgetAction.id))
+  } else if (kind) {
+    if (kind === "overview" && family === "large") kind = "overviewLarge"
+    const sizes = kind.startsWith("overview") ? "medium or large" : garminWidgets.sizeOf(kind)
+    Script.setWidget(family === garminWidgets.sizeOf(kind) ? await garminWidgets.build(kind, false) : garminWidgets.notice(`Pick the ${sizes} size for this widget.`))
+  } else Script.setWidget(await buildWorkout(family, typed, args.widgetAction && args.widgetAction.id))
 } else {
   const asked = Number((args.queryParameters || {}).view)
-  if (!settings.calendarId) {
-    if (await chooseCalendar()) {
-      await chooseRace()
-      if (app.garmin && !Keychain.contains(KEY)) await askKey()
-      await (await build("large", "")).presentLarge()
-    }
-  } else if (asked) await openPage(asked)
+  if (carried) await welcome()
+  if (!settings.calendarId && !settings.ready) await setUp()
+  else if (asked && settings.calendarId) await openPage(asked)
   else await menu()
 }
 }
-// END OF WORKOUT-WIDGET
+// END OF TRIGLANCE
