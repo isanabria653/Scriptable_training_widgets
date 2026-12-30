@@ -1,9 +1,10 @@
-// GARMIN-WIDGETS 4
+// GARMIN-WIDGETS 5
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your Garmin key and your data stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin, with your own key.
 // The shared part of the Garmin widgets for Scriptable. The small starter script loads this file and keeps it up to date.
 // It holds no personal details. Widget Parameters: sleep, load (medium size), overview (medium or large), pace (large).
+// With no Parameter, the name of the script says which one: "Garmin Sleep" is the sleep widget.
 module.exports.run = async app => {
 const HOST = "https://personal.connectapi.garmin.com"
 const KEY = "garmin_personal_api_key"
@@ -643,6 +644,31 @@ async function askKey() {
   if (Keychain.contains(TOKEN)) Keychain.remove(TOKEN)
 }
 
+// Puts one copy of the starter for each widget in Scriptable's list, so that you pick it under Script and type nothing.
+const PICKS = ["Garmin Sleep", "Garmin Overview", "Garmin Load", "Garmin Pace"]
+function addPicks() {
+  const own = Script.name() + ".js"
+  for (const from of ["iCloud", "local"]) {
+    let fm, dir, text
+    try {
+      fm = FileManager[from]()
+      dir = fm.documentsDirectory()
+      if (!fm.fileExists(fm.joinPath(dir, own))) continue
+      text = fm.readString(fm.joinPath(dir, own))
+    } catch (e) { continue }
+    if (!text || !text.includes("garmin-core.js")) continue
+    const kept = []
+    for (const name of PICKS) {
+      const path = fm.joinPath(dir, name + ".js")
+      if (name + ".js" === own) continue
+      if (fm.fileExists(path) && !fm.readString(path).includes("garmin-core.js")) kept.push(name)  // someone else's script
+      else fm.writeString(path, text)
+    }
+    return "In Edit Widget, tap Script and pick " + PICKS.filter(n => !kept.includes(n)).join(", ") + ". Leave Parameter empty." + (kept.length ? "\n\nNot added, because you already have another script with that name: " + kept.join(", ") + "." : "")
+  }
+  return ""
+}
+
 // Draws each widget once with made-up numbers, so that a broken version is never put in place.
 if (app.check) {
   const list = (f, n) => Array.from({ length: n }, (_, i) => f(day(i - n + 1), i))
@@ -661,7 +687,8 @@ if (app.check) {
   return true
 }
 
-const wanted = String(args.widgetParameter || "").trim().toLowerCase()
+const typed = String(args.widgetParameter || "").trim().toLowerCase()
+const wanted = DRAW[typed] ? typed : (Script.name().toLowerCase().match(/sleep|overview|load|pace/) || [""])[0]
 if (config.runsInWidget) {
   let kind = DRAW[wanted] ? wanted : "overview"
   if (kind === "overview" && config.widgetFamily === "large") kind = "overviewLarge"
@@ -673,7 +700,7 @@ if (config.runsInWidget) {
   const a = new Alert()
   a.title = "Garmin widgets"
   a.message = "Version " + app.version()
-  for (const name of ["Preview sleep", "Preview overview", "Preview large overview", "Preview load", "Preview pace", "Check for updates", "Replace Garmin key"]) a.addAction(name)
+  for (const name of ["Preview sleep", "Preview overview", "Preview large overview", "Preview load", "Preview pace", "Add widgets to the Script list", "Check for updates", "Replace Garmin key"]) a.addAction(name)
   a.addCancelAction("Close")
   const pick = await a.presentSheet()
   const kind = ["sleep", "overview", "overviewLarge", "load", "pace"][pick]
@@ -682,13 +709,20 @@ if (config.runsInWidget) {
     await (sizeOf(kind) === "large" ? w.presentLarge() : w.presentMedium())
   }
   if (pick === 5) {
+    const added = addPicks(), b = new Alert()
+    b.title = added ? "Added" : "Not added"
+    b.message = added || "This script's file wasn't found. You can still type the Parameter."
+    b.addAction("OK")
+    await b.present()
+  }
+  if (pick === 6) {
     const said = await app.update(), b = new Alert()
     b.title = said === "new" ? "Updated" : said === "same" ? "Up to date" : "Not updated"
     b.message = said === "new" ? "You now have version " + app.version() + ". Your widgets change at their next refresh." : said === "same" ? "You have the newest version." : said
     b.addAction("OK")
     await b.present()
   }
-  if (pick === 6) await askKey()
+  if (pick === 7) await askKey()
 }
 }
 // END OF GARMIN-WIDGETS

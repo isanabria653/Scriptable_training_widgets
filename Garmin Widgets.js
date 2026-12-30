@@ -1,5 +1,6 @@
 // Garmin Widgets for Scriptable: sleep, overview, training load and pace. Paste this once: it loads the widgets from GitHub and keeps them up to date by itself.
 // Run it once in Scriptable to add your Garmin key. Then add widgets (large for pace, medium or large for overview, medium for the others), and in Edit Widget set Parameter to: sleep   or   overview   or   load   or   pace
+// To type nothing, run this and choose Add widgets to the Script list. Then pick Garmin Sleep, Garmin Overview, Garmin Load or Garmin Pace under Script.
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your Garmin key and your data stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin, with your own key.
