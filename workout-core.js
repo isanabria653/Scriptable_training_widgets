@@ -1,4 +1,4 @@
-// WORKOUT-WIDGET 4
+// WORKOUT-WIDGET 5
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // The shared part of the Today's Workout widgets for Scriptable. The small starter scripts load this file and keep it up to date.
 // It holds no personal details: the calendar, the race and any key stay on each person's own device.
@@ -359,9 +359,9 @@ function round(stack, name, label, id, day, plate) {
   if (plate) { b.backgroundColor = color(INK, 0.12); b.cornerRadius = 16 }
   button(b, label, id, day)
 }
-function sportIcon(stack, w, size) {
+function sportIcon(stack, w, size, part = 0.47) {
   if (w.did) return middle(stack, size, size, s => symbol(s, "checkmark.circle.fill", size * 0.72, GREEN))
-  const b = middle(stack, size, size, s => symbol(s, SPORTS[w.sport].icon, size * 0.47, SPORTS[w.sport].color))
+  const b = middle(stack, size, size, s => symbol(s, SPORTS[w.sport].icon, size * part, SPORTS[w.sport].color))
   b.backgroundColor = color(INK, 0.12)
   b.cornerRadius = size / 2
   return b
@@ -445,19 +445,21 @@ function week(stack, v, w, slim, r) {
     // No fixed height and no free spacer in it: iOS cuts off what stands over a fixed height.
     if (i && !r) line.addSpacer()
     const c = column(line, wide)
-    const letter = s => put(s, "MTWTFSS"[i], bold ? Font.boldSystemFont(13) : Font.regularSystemFont(13), bold ? INK : GRAY, 1)
+    const size13 = v.big ? 15 : 13, high = v.big ? 20 : 18, icon = v.big ? 16 : 14
+    const letter = s => put(s, "MTWTFSS"[i], bold ? Font.boldSystemFont(size13) : Font.regularSystemFont(size13), bold ? INK : GRAY, 1)
     if (slim) {
-      middle(c, wide, 18, s => {
-        const pill = middle(s, 32, 18, letter)
-        pill.cornerRadius = 9
+      const pillW = v.big ? 38 : 32
+      middle(c, wide, high, s => {
+        const pill = middle(s, pillW, high, letter)
+        pill.cornerRadius = high / 2
         plate(pill, d, on)
-      }, 32)
+      }, pillW)
       c.addSpacer(2)
-      middle(c, wide, 19, s => {
-        if (!list.length) return v.road && !none && d >= TODAY ? put(s, "Rest", Font.regularSystemFont(13), d === TODAY ? INK : GRAY, 1) : dash(s)
-        for (const x of list.length > 2 ? list.slice(0, 1) : list) sign(s, x, 14)
+      middle(c, wide, high + (v.big ? 0 : 1), s => {
+        if (!list.length) return v.road && !none && d >= TODAY ? put(s, "Rest", Font.regularSystemFont(size13), d === TODAY ? INK : GRAY, 1) : dash(s)
+        for (const x of list.length > 2 ? list.slice(0, 1) : list) sign(s, x, icon)
         if (list.length > 2) put(s, "+" + (list.length - 1), Font.regularSystemFont(11), GRAY, 1)
-      }, list.length > 2 ? 34 : list.length ? list.length * 18 : v.road && !none && d >= TODAY ? 28 : 10)
+      }, list.length > 2 ? 34 : list.length ? list.length * Math.round(icon * 1.25) : v.road && !none && d >= TODAY ? (v.big ? 32 : 28) : 10)
     } else {
       const size = Math.min(40, cell)
       middle(c, wide, 37, s => {
@@ -722,18 +724,24 @@ const weekShare = v => {
   const all = v.all.filter(x => x.d >= mondayOf(TODAY) && x.d < mondayOf(TODAY) + 7), sum = list => list.reduce((n, x) => n + x.min, 0), total = sum(all), done = sum(all.filter(x => x.did))
   return !done ? 0 : done >= total ? 100 : Math.min(99, Math.max(1, Math.round(done / total * 100)))
 }
-function roadRow(stack, v, i, one, more) {
-  const w = v.list[i], long = w.title.length > 22 && !one, title = long ? brief(w.title) : w.title
-  const time = long && title !== w.title ? span(w.min) : w.time
+// Text that may shrink also shrinks when iOS offers it less height, so only text that is too wide may do so.
+function fitted(stack, s, font, size, hex, width, lines = 1) {
+  const t = put(stack, s, font, hex, lines)
+  t.minimumScaleFactor = wrap(String(s), size, width).length <= lines ? 1 : 0.7
+  return t
+}
+function roadRow(stack, v, i, one, more, width) {
+  const w = v.list[i], long = w.title.length > 22 && !one, title = long ? brief(w.title) : w.title, D = v.big ? 36 : 32
+  const time = long && title !== w.title ? span(w.min) : w.time, big = v.big ? (one ? 17 : 15) : one ? 15 : 13, less = v.big ? 14 : 13
   const words = w.got ? [(w.min && w.min !== w.got.min ? w.got.min + " of " + w.min : w.got.min) + " min", w.got.dist] : [w.clock, w.did && w.took ? w.took : time, w.clock || w.did ? "" : w.dist]
   row(stack, s => {
-    const b = w.did ? middle(s, 32, 32, t => symbol(t, "checkmark.circle.fill", 25.6, GREEN), 32) : sportIcon(s, w, 32)
+    const b = w.did ? middle(s, D, D, t => symbol(t, "checkmark.circle.fill", D * 0.8, GREEN), D) : sportIcon(s, w, D, 0.56)
     if ((!w.did || w.mine) && typeof b.setAction === "function") b.setAction(w.did ? "Mark not done" : "Mark done", { id: "done:" + i })
     s.addSpacer(8)
-    const c = column(s)
-    put(c, title, Font.semiboldSystemFont(one ? 15 : 13), w.did ? GREEN : INK, one ? 2 : 1)
+    const c = column(s), room = width - D - 8
+    fitted(c, title, Font.semiboldSystemFont(big), big, w.did ? GREEN : INK, room, one ? 2 : 1)
     c.addSpacer(1)
-    put(c, [one || v.day === TODAY ? "" : sayDay(v.day, SHORT), ...words, more ? "+" + more : ""].filter(Boolean).join(" · ") || SPORTS[w.sport].name, Font.regularRoundedSystemFont(13), GRAY, 1)
+    fitted(c, [one || v.day === TODAY ? "" : SHORT[(v.day + 3) % 7], ...words, more ? "+" + more : ""].filter(Boolean).join(" · ") || SPORTS[w.sport].name, Font.regularRoundedSystemFont(less), less, GRAY, room)
   })
 }
 // A part for each sport, longer for more time, with the sport's drawing in the middle of its part.
@@ -760,42 +768,47 @@ function roadLine(stack, v, w) {
     const half = Math.floor((real - PATCH) / 2), at = last ? 0 : Math.floor((long - PATCH) / 2)
     const a = Math.min(fill, half), b = fill - half - PATCH
     track(s, at, hex, whole || fill >= half ? 1 : 0.28, whole || fill >= half ? 0 : a)
-    middle(s, PATCH, 15, t => symbol(t, SPORTS[p.k].icon, 11, hex), 14)
+    middle(s, PATCH, 15, t => symbol(t, SPORTS[p.k].icon, v.big ? 12 : 11, hex), v.big ? 15 : 14)
     track(s, last ? 0 : long - PATCH - at, hex, whole ? 1 : 0.28, whole || b <= 0 ? 0 : b)
   })
 }
 function drawRoad(v, r) {
-  const w = frame(), size = widgetSize("medium"), W = size.w - 32, H = size.h - 32, low = H < 130, n = v.list.length
+  const w = frame(), size = widgetSize("medium"), W = size.w - 32, H = size.h - 22, n = v.list.length
+  // The largest iPhones get the larger letters. big: 82 + 8 + 42 + 15 points.
+  const big = H >= 147, high = big ? 82 : 70, side = big ? 124 : 118, width = W - side - 8, F = big ? 15 : 13, C = big ? 14 : 13
   w.url = URLScheme.forRunningScript() + "?view=" + v.day
-  v = { ...v, road: true }
-  const top = w.addStack(), left = column(top, 118, low ? 66 : 74), name = r ? r.name.replace(/^ironman\s+(?=\S)/i, "") : ""
+  w.setPadding(12, 16, 10, 16)
+  v = { ...v, road: true, big }
+  const top = w.addStack(), left = column(top, side, high), name = r ? r.name.replace(/^ironman\s+(?=\S)/i, "") : ""
   top.topAlignContent()
-  put(left, !r ? weekShare(v) + "%" : r.left > 0 ? r.left : r.left ? "Raced" : "Today", Font.boldRoundedSystemFont(r && r.left <= 0 ? 34 : low ? 40 : 48), INK, 1)
-  put(left, !r ? "of this week done" : r.left > 1 ? "days to " + name : r.left === 1 ? "day to " + name : r.left ? name : "is " + name, Font.regularSystemFont(13), GRAY, 1)
-  left.addSpacer()
+  // No spacer in here: with one, iOS makes the number smaller.
+  put(left, !r ? weekShare(v) + "%" : r.left > 0 ? r.left : r.left ? "Raced" : "Today", Font.boldRoundedSystemFont(r && r.left <= 0 ? 34 : big ? 54 : 44), INK, 1).minimumScaleFactor = !r || r.left > 999 ? 0.7 : 1
+  fitted(left, !r ? "of this week done" : r.left > 1 ? "days to " + name : r.left === 1 ? "day to " + name : r.left ? name : "is " + name, Font.regularSystemFont(C), C, GRAY, side)
   top.addSpacer(8)
   const right = column(top), say = v.day === TODAY || v.day === TODAY + 1 ? sayDay(v.day) : sayDay(v.day) + ", " + dateText(v.day)
+  right.size = new Size(0, high)
   if (n > 1) {
     // Of 3 or more, the 2 that come next.
     const from = Math.min(Math.max(0, v.list.findIndex(x => !x.did)), n - 2)
-    roadRow(right, v, from, false, 0)
-    right.addSpacer(low ? 2 : 8)
-    roadRow(right, v, from + 1, false, n - 2)
+    roadRow(right, v, from, false, 0, width)
+    right.addSpacer(big ? 8 : 4)
+    roadRow(right, v, from + 1, false, n - 2, width)
   } else {
-    row(right, s => put(s, say, Font.regularSystemFont(13), GRAY, 1))
+    row(right, s => fitted(s, say, Font.regularSystemFont(F), F, GRAY, width))
     right.addSpacer(2)
-    if (n) roadRow(right, v, 0, true, 0)
+    if (n) roadRow(right, v, 0, true, 0, width)
     else {
       const next = v.next[0], over = v.day < TODAY
-      row(right, s => put(s, over || !v.all.some(x => mondayOf(x.d) === mondayOf(v.day)) ? "Nothing planned" : "Rest", Font.semiboldSystemFont(17), INK, 1))
-      if (next && v.day >= TODAY) { right.addSpacer(2); row(right, s => put(s, "Next: " + SPORTS[next.sport].name + ", " + (next.d === TODAY + 1 ? "tomorrow" : next.d < TODAY + 7 ? sayDay(next.d) : dateText(next.d)), Font.regularSystemFont(13), GRAY, 1)) }
+      row(right, s => fitted(s, over || !v.all.some(x => mondayOf(x.d) === mondayOf(v.day)) ? "Nothing planned" : "Rest", Font.semiboldSystemFont(big ? 20 : 17), big ? 20 : 17, INK, width))
+      if (next && v.day >= TODAY) { right.addSpacer(2); row(right, s => fitted(s, "Next: " + SPORTS[next.sport].name + ", " + (next.d === TODAY + 1 ? "tomorrow" : next.d < TODAY + 7 ? sayDay(next.d) : dateText(next.d)), Font.regularSystemFont(F), F, GRAY, width)) }
     }
+    right.addSpacer()
   }
   // On a small iPhone each point counts: a free spacer takes 8 at least.
-  if (low) w.addSpacer(2)
-  else w.addSpacer()
+  if (H >= 132 || H < 126) w.addSpacer()
+  else w.addSpacer(2)
   week(w, v, W, true)
-  if (H >= 124) roadLine(w, v, W)
+  if (H >= 126) roadLine(w, v, W)
   return w
 }
 
@@ -845,9 +858,7 @@ async function build(family, parameter, action) {
   if (!settings.calendarId) return message("Set up your widget", "Open Scriptable and run this script once.")
   try {
     const all = await loadWorkouts(!!action), asked = /tomorrow/i.test(parameter), key = family + (asked ? "+1" : ""), r = race()
-    // Medium in My Workout: from 7 PM tomorrow takes the place of today, once all of today is done.
-    const mine = marked(all).filter(w => w.d === TODAY), over = family === "medium" && app.garmin && new Date().getHours() >= 19 && mine.length && mine.every(w => w.did)
-    const start = asked || over ? TODAY + 1 : TODAY
+    const start = asked ? TODAY + 1 : TODAY
     let v = viewOf(marked(all), key, start)
     if (action) {
       // The number of pages counts for 2 taps only.
