@@ -1,4 +1,4 @@
-// TRIGLANCE 2
+// TRIGLANCE 3
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your calendar, race and any Garmin key stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin with your own key, if you add one.
@@ -876,7 +876,7 @@ function drawLockScreen(all, family) {
   return w
 }
 
-// ---------- Garmin widgets: sleep, overview, load and pace ----------
+// ---------- Garmin widgets: sleep, overview, load, performance and pace ----------
 // Each is one drawing, scaled to fit the widget. They keep their own names in here, apart from the workout widgets.
 const garminWidgets = (() => {
 const W = 364, H = 170                     // drawing size
@@ -892,8 +892,9 @@ function day(offset) {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
 }
 
-async function download(kind) {
+async function download(kind, old) {
   const get = path => askGarmin(path, 15)
+  if (kind === "performance") return getHistory(get, old)
   if (kind === "load") return { at: Date.now(), load: await getLoads(get) }
   if (kind === "pace") return { at: Date.now(), pace: await getPaces(get) }
   const from = day(-6), to = day(0), range = `?startDate=${from}&endDate=${to}`
@@ -920,10 +921,10 @@ function trainingOf(list) {
     .filter(a => a.sport)
 }
 
-async function getActivities(get, from) {
+async function getActivities(get, from, to = day(0)) {
   const size = 99, all = []
   for (let page = 0; page < 5; page++) {
-    const list = await get(activitiesPath(from, day(0), page * size)) || []
+    const list = await get(activitiesPath(from, to, page * size)) || []
     all.push(...list)
     if (list.length < size) break
   }
@@ -940,13 +941,27 @@ async function getPaces(get) {
 }
 
 // Garmin's load for each workout, for the 28 days of the chart and the 27 days that the first of them looks back on.
-async function getLoads(get) {
-  const all = await getActivities(get, day(-54))
+async function getLoads(get, from = day(-54), to = day(0)) {
+  const all = await getActivities(get, from, to)
   // A triathlon has a load as a whole or for each leg: count it once.
   const has = a => a.activityTrainingLoad > 0
   const legs = new Set(all.filter(a => a.parentId && has(a)).map(a => a.parentId))
   return all.filter(a => has(a) && !legs.has(a.activityId))
     .map(a => ({ date: String(a.startTimeLocal || "").slice(0, 10), v: a.activityTrainingLoad }))
+}
+
+// Load for the performance chart. Fitness builds up slowly, so it looks back 30 weeks, in pieces of at most 8 weeks.
+// It asks for all of it once a day, and for the last 2 weeks at the other refreshes.
+const HISTORY = 210
+async function getHistory(get, old) {
+  const at = Date.now()
+  if (old && old.load && at - old.full < 24 * 3600000) {
+    const from = day(-13)
+    return { at, full: old.full, load: [...old.load.filter(a => a.date < from), ...await getLoads(get, from)] }
+  }
+  const load = []
+  for (let back = HISTORY - 1; back >= 0; back -= 55) load.push(...await getLoads(get, day(-back), day(-Math.max(0, back - 54))))
+  return { at, full: at, load }
 }
 
 // The last good download is kept on the phone, for when there is no connection.
@@ -963,7 +978,7 @@ async function getData(force, kind) {
   try { if (fm.fileExists(file)) old = JSON.parse(fm.readString(file)) } catch (e) {}
   if (!force && old && (old.load || old.pace || old.training !== undefined) && Date.now() - old.at < 10 * 60000) return old
   try {
-    const data = await download(kind)
+    const data = await download(kind, force ? null : old)
     fm.writeString(file, JSON.stringify(data))
     return data
   } catch (e) {
@@ -1328,6 +1343,105 @@ function drawLoad(data) {
   return c.getImage()
 }
 
+// ----- Performance: fitness, fatigue and form, as in the Performance Management Chart of TrainingPeaks, but from Garmin's load
+// Each day, fitness moves 1/42 of the way to that day's load, and fatigue 1/7. Form = fitness minus fatigue of the day before.
+// The days ahead have no load, to show how fitness, fatigue and form change with rest.
+const AHEAD = 14
+function performanceDays(list) {
+  const sum = {}
+  for (const a of list) sum[a.date] = (sum[a.date] || 0) + a.v
+  let fitness = 0, fatigue = 0
+  return Array.from({ length: HISTORY + AHEAD }, (_, n) => {
+    const i = n - HISTORY + 1, load = i > 0 ? 0 : sum[day(i)] || 0, form = fitness - fatigue
+    fitness += (load - fitness) / 42
+    fatigue += (load - fatigue) / 7
+    return { i, load, form, fitness, fatigue }
+  })
+}
+const formWord = v => v > 5 ? "Fresh" : v >= -10 ? "Neutral" : v >= -30 ? "Tired" : "Very tired"
+
+function dashes(c, points, width, col) {
+  let left = 4, on = true
+  for (let i = 1; i < points.length; i++) {
+    let [x, y] = points[i - 1]
+    const [ex, ey] = points[i]
+    for (let far = Math.hypot(ex - x, ey - y); far > 0.01;) {
+      const go = Math.min(left, far), nx = x + (ex - x) * go / far, ny = y + (ey - y) * go / far
+      if (on) line(c, [[x, y], [nx, ny]], width, col)
+      x = nx; y = ny; far -= go; left -= go
+      if (left <= 0.01) { on = !on; left = on ? 4 : 3 }
+    }
+  }
+}
+
+function drawPerformance(data) {
+  const c = newCanvas(382), all = performanceDays(data.load), now = all[HISTORY - 1], f = Font.regularSystemFont(10)
+  text(c, "Performance", 16, 12, 140, Font.semiboldSystemFont(15), color(INK))
+  if (data.stale) text(c, staleNote(data), 180, 13, 168, Font.mediumRoundedSystemFont(13), color(GRAY), "right")
+  const first = all.findIndex(d => d.load)
+  if (first < 0) {
+    text(c, "No training load in the last 30 weeks", 16, 182, W - 32, Font.semiboldSystemFont(15), color(GRAY), "center")
+    return c.getImage()
+  }
+
+  // Today's numbers. Their dots are the legend of the chart.
+  const HUE = { fitness: "#3B8CFF", fatigue: "#E0559A", form: "#C98500" }
+  const whole = v => Math.round(v) || 0, sign = v => (whole(v) > 0 ? "+" : whole(v) < 0 ? "\u2212" : "") + Math.abs(whole(v))
+  ;[["Fitness", whole(now.fitness), "6-week load", HUE.fitness], ["Fatigue", whole(now.fatigue), "7-day load", HUE.fatigue], ["Form", sign(now.form), formWord(now.form), HUE.form]].forEach(([name, v, sub, hue], n) => {
+    const x = 16 + n * 113.5
+    box(c, x, 38, 105, 76, 14, color(INK, 0.08))
+    c.setFillColor(color(hue))
+    c.fillEllipse(new Rect(x + 12, 51, 8, 8))
+    text(c, name, x + 25, 47, 76, Font.semiboldSystemFont(12), color(INK))
+    text(c, v, x + 12, 62, 88, Font.boldRoundedSystemFont(28), color(INK))
+    text(c, sub, x + 12, 94, 90, Font.regularSystemFont(11), color(GRAY))
+  })
+
+  // 90 days, or from the first workout for people who started later, but never under 4 weeks
+  const days = all.slice(Math.min(HISTORY - 28, Math.max(HISTORY - 90, first - 1))), today = days.length - 1 - AHEAD
+  const x0 = 16, x1 = 320, px = i => x0 + (x1 - x0) * i / (days.length - 1)
+  const stepOf = (most, lines) => [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find(n => most / n <= lines) || 2000
+  const grid = (py, values) => values.forEach(v => {
+    line(c, [[x0, py(v)], [x1, py(v)]], 0.7, color(INK, v ? 0.12 : 0.3))
+    text(c, String(v).replace("-", "\u2212"), x1, py(v) - 6.5, 28, f, color(GRAY), "right")
+  })
+  const curve = (key, py, wash) => {
+    const pts = days.map((d, i) => [px(i), py(d[key])]), past = pts.slice(0, today + 1)
+    if (wash) shape(c, [...past, [px(today), py(0)], [x0, py(0)]], color(HUE[key], 0.2))
+    // One piece at a time: a sharp turn in a single line would grow a spike.
+    for (let i = 1; i <= today; i++) line(c, [pts[i - 1], pts[i]], 1.8, color(HUE[key]))
+    dashes(c, pts.slice(today), 1.5, color(HUE[key], 0.85))
+    c.setFillColor(color("#141414"))
+    c.fillEllipse(new Rect(pts[today][0] - 5, pts[today][1] - 5, 10, 10))
+    c.setFillColor(color(HUE[key]))
+    c.fillEllipse(new Rect(pts[today][0] - 3.5, pts[today][1] - 3.5, 7, 7))
+  }
+
+  line(c, [[px(today), 128], [px(today), 354]], 0.7, color(INK, 0.3))
+  // Fitness and fatigue
+  const most = Math.max(5, ...days.map(d => Math.max(d.fitness, d.fatigue))), step = stepOf(most, 3), top = Math.ceil(most / step) * step
+  const py = v => 232 - 100 * v / top
+  grid(py, Array.from({ length: top / step + 1 }, (_, n) => n * step))
+  curve("fitness", py, true)
+  curve("fatigue", py)
+  // Form, on its own scale around zero
+  const span = Math.max(5, ...days.map(d => Math.abs(d.form))), high = Math.max(0, ...days.map(d => d.form)), low = Math.min(0, ...days.map(d => d.form))
+  const fs = stepOf(span, 2), up = Math.ceil(high / fs) * fs, down = Math.floor(low / fs) * fs, fy = v => 250 + 56 * (up - v) / (up - down || 1)
+  grid(fy, Array.from({ length: (up - down) / fs + 1 }, (_, n) => down + n * fs))
+  curve("form", fy)
+  // Each day's load
+  const peak = Math.max(...days.map(d => d.load)), wide = Math.min(8, (x1 - x0) / days.length * 0.65)
+  line(c, [[x0, 354], [x1, 354]], 0.7, color(INK, 0.3))
+  days.forEach((d, i) => { if (d.load) { const h = Math.max(1.5, 30 * d.load / peak); box(c, Math.max(x0, px(i) - wide / 2), 354 - h, wide, h, 1, color(INK, 0.6)) } })
+  text(c, "Daily", x1, 329, 28, f, color(GRAY), "right")
+  text(c, "load", x1, 341, 28, f, color(GRAY), "right")
+  const label = i => { const d = utc(day(i)); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}` }
+  text(c, label(days[0].i), x0, 359, 60, f, color(GRAY))
+  text(c, "Today", px(today) - 25, 359, 50, f, color(INK), "center")
+  text(c, "If you rest", x1 - 32, 359, 60, f, color(GRAY), "right")
+  return c.getImage()
+}
+
 // ----- Pace: each swim, ride and run of four weeks
 // Miles and yards where the device's region uses them.
 function unitsOf() {
@@ -1409,8 +1523,8 @@ function drawPace(data) {
 }
 
 // The widgets, by the word that picks them.
-const DRAW = { sleep: drawSleep, overview: drawOverview, overviewLarge: drawOverviewLarge, load: drawLoad, pace: drawPace }
-const sizeOf = kind => kind === "pace" || kind === "overviewLarge" ? "large" : "medium"
+const DRAW = { sleep: drawSleep, overview: drawOverview, overviewLarge: drawOverviewLarge, load: drawLoad, performance: drawPerformance, pace: drawPace }
+const sizeOf = kind => ["pace", "performance", "overviewLarge"].includes(kind) ? "large" : "medium"
 
 // ----- Widget
 function notice(words) {
@@ -1567,7 +1681,7 @@ async function askKey() {
 async function offerGarmin() {
   const a = new Alert()
   a.title = "Do you use Garmin?"
-  a.message = "This is optional. With your own Garmin key, TriGlance checks off your workouts and adds widgets for sleep, your day, training load and pace. You can also connect it later."
+  a.message = "This is optional. With your own Garmin key, TriGlance checks off your workouts and adds widgets for sleep, your day, training load, performance and pace. You can also connect it later."
   a.addAction("Connect Garmin")
   a.addCancelAction("Not now")
   if (await a.present() === 0) await askKey()
@@ -1586,7 +1700,7 @@ async function checkUpdates() {
 
 // Puts a copy of TriGlance.js in Scriptable's list for each widget, so that people pick it under Script and type nothing.
 // The Garmin ones need a key. TriGlance itself also shows the calendar widget, and its menu holds the settings.
-const COPIES = ["TriGlance Calendar", ...(hasKey() ? ["TriGlance Sleep", "TriGlance Overview", "TriGlance Load", "TriGlance Pace"] : [])]
+const COPIES = ["TriGlance Calendar", ...(hasKey() ? ["TriGlance Sleep", "TriGlance Overview", "TriGlance Load", "TriGlance Performance", "TriGlance Pace"] : [])]
 function addCopies() {
   const own = Script.name() + ".js"
   for (const from of ["iCloud", "local"]) {
@@ -1611,7 +1725,7 @@ function addCopies() {
 }
 async function showCopies() {
   const added = addCopies()
-  await tell(added ? "Added" : "Not added", added || "This script's file wasn't found. You can still pick this script in Edit Widget, and type sleep, overview, load or pace as the Parameter for the Garmin widgets.")
+  await tell(added ? "Added" : "Not added", added || "This script's file wasn't found. You can still pick this script in Edit Widget, and type sleep, overview, load, performance or pace as the Parameter for the Garmin widgets.")
 }
 
 async function choose(title, words, items, close) {
@@ -1630,7 +1744,7 @@ async function previews() {
     ["Calendar, large", async () => (await buildWorkout("large", "")).presentLarge()],
     ...(Device.isPad() ? [["Calendar, extra large", async () => (await buildWorkout("extraLarge", "")).presentExtraLarge()]] :
       portrait ? [["Calendar, extra large", async () => (await buildWorkout("extraLargePortrait", "")).presentExtraLargePortrait()]] : []),
-    ...(hasKey() ? [garmin("Sleep", "sleep"), garmin("Overview, medium", "overview"), garmin("Overview, large", "overviewLarge"), garmin("Training load", "load"), garmin("Pace", "pace")] : [])], "Close")
+    ...(hasKey() ? [garmin("Sleep", "sleep"), garmin("Overview, medium", "overview"), garmin("Overview, large", "overviewLarge"), garmin("Training load", "load"), garmin("Performance", "performance"), garmin("Pace", "pace")] : [])], "Close")
 }
 async function menu() {
   const r = race(), key = hasKey()
@@ -1664,7 +1778,7 @@ if (app.check) {
   return true
 }
 // Which widget: the Parameter says so, or the name of the script, such as "TriGlance Sleep". Otherwise, as in "TriGlance Calendar", it is the workout.
-const pickFrom = words => (String(words || "").toLowerCase().match(/\b(sleep|overview|load|pace)\b/) || [""])[0]
+const pickFrom = words => (String(words || "").toLowerCase().match(/\b(sleep|overview|load|performance|pace)\b/) || [""])[0]
 if (config.runsInWidget || config.runsInAccessoryWidget) {
   const family = config.widgetFamily || "large", typed = String(args.widgetParameter || "").trim()
   let kind = typed ? pickFrom(typed) : pickFrom(Script.name())

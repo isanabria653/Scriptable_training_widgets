@@ -23,7 +23,7 @@ Keep the script named TriGlance too. You run that one to change your settings.
 
 1. Sign in to Garmin Connect in a web browser and create a key on the [Personal API Key page](https://connect.garmin.com/app/settings/personalApiToken). Garmin shows it only once, so save it in a password manager and never share it.
 2. Run TriGlance, choose Connect Garmin, and paste your key.
-3. Run it again and choose Add widgets to the Script list. Then you can pick TriGlance Sleep, TriGlance Overview, TriGlance Load or TriGlance Pace under Script in Edit Widget.
+3. Run it again and choose Add widgets to the Script list. Then you can pick TriGlance Sleep, TriGlance Overview, TriGlance Load, TriGlance Performance or TriGlance Pace under Script in Edit Widget.
 
 ## The widgets
 
@@ -35,11 +35,14 @@ Keep the script named TriGlance too. You run that one to change your settings.
 | TriGlance Sleep | Medium | Last night's score, length and stages, with your last seven nights |
 | TriGlance Overview | Medium, large | Sleep score, Body Battery, steps, and swim, bike, run and strength time this week. The large size adds each day of the week by sport, and your training load |
 | TriGlance Load | Medium | Acute training load over four weeks, against your optimal range |
+| TriGlance Performance | Large | Fitness, fatigue and form over up to 90 days, each day's load, and where they go in the next two weeks if you rest |
 | TriGlance Pace | Large | Swim and run pace and bike speed for each workout of the last four weeks, with the average |
 
-Tap a workout's icon to check it off, and tap a day to see its workouts. Instead of picking a Garmin widget under Script, you can also pick TriGlance and type `sleep`, `overview`, `load` or `pace` as the Parameter.
+Tap a workout's icon to check it off, and tap a day to see its workouts. Instead of picking a Garmin widget under Script, you can also pick TriGlance and type `sleep`, `overview`, `load`, `performance` or `pace` as the Parameter.
 
 Garmin's Personal API gives the load of each workout, but not acute load, chronic load or the optimal range. TriGlance estimates them on your device, so its numbers can differ from the ones in Garmin Connect.
+
+TriGlance Performance works like the Performance Management Chart in TrainingPeaks. Fitness is the average daily load with a time constant of 42 days, fatigue the same with 7 days, and form is yesterday's fitness minus yesterday's fatigue. It uses Garmin's load of each workout and not TSS, so the numbers differ from the ones in TrainingPeaks. Form reads Fresh above 5, Neutral down to −10, Tired down to −30, and Very tired below that. These limits are a rough guide. It counts the last 30 weeks, and only workouts that Garmin gives a load.
 
 ## Updates
 
