@@ -1,4 +1,4 @@
-// GARMIN-WIDGETS 5
+// GARMIN-WIDGETS 6
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your Garmin key and your data stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin, with your own key.
@@ -324,7 +324,14 @@ function drawSleep(data) {
 }
 
 // ---------- Overview: four tiles ----------
-function drawOverview(data, c = newCanvas()) {
+function drawOverview(data) {
+  const c = newCanvas()
+  drawToday(c, data)
+  return c.getImage()
+}
+
+// Only draws: getImage() empties the canvas, so it is called once, when the whole picture is done.
+function drawToday(c, data) {
   const d = data.days.filter(x => x.calendarDate && isNum(x.movement?.steps?.value))
     .sort((a, b) => a.calendarDate < b.calendarDate ? 1 : -1)[0]
   const date = d?.calendarDate || day(0), u = utc(date)
@@ -388,13 +395,12 @@ function drawOverview(data, c = newCanvas()) {
       at += sweep
     }
   })
-  return c.getImage()
 }
 
 // ---------- Large overview: the four tiles, this week by day and sport, and the training load ----------
 function drawOverviewLarge(data) {
   const c = newCanvas(382), x0 = 16, w = W - 32, bx = 166, bw = 166
-  drawOverview(data, c)
+  drawToday(c, data)
   const title = (s, y) => text(c, s, x0 + 12, y + 10, 140, Font.semiboldSystemFont(13), color(INK))
   const short = sec => !sec ? "–" : sec < 3570 ? Math.max(1, Math.round(sec / 60)) + "m" : (sec / 3600).toFixed(1) + "h"
 
