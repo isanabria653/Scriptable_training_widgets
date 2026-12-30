@@ -1,9 +1,9 @@
-// GARMIN-WIDGETS 3
+// GARMIN-WIDGETS 4
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your Garmin key and your data stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin, with your own key.
 // The shared part of the Garmin widgets for Scriptable. The small starter script loads this file and keeps it up to date.
-// It holds no personal details. Widget Parameters: sleep, overview, load (medium size), pace (large size).
+// It holds no personal details. Widget Parameters: sleep, load (medium size), overview (medium or large), pace (large).
 module.exports.run = async app => {
 const HOST = "https://personal.connectapi.garmin.com"
 const KEY = "garmin_personal_api_key"
@@ -134,6 +134,13 @@ async function getLoads(get) {
 
 // The last good download is kept on the phone, for when there is no connection.
 async function getData(force, kind) {
+  if (kind === "overviewLarge") {
+    const data = await getData(force, "overview")
+    try {
+      const more = await getData(force, "load")
+      return { ...data, load: more.load, at: Math.min(data.at, more.at), stale: data.stale || more.stale }
+    } catch (e) { return data }
+  }
   const fm = FileManager.local()
   const file = fm.joinPath(fm.documentsDirectory(), kind === "load" || kind === "pace" ? `garmin-${kind}-cache.json` : "garmin-widgets-cache.json")
   let old = null
@@ -316,8 +323,7 @@ function drawSleep(data) {
 }
 
 // ---------- Overview: four tiles ----------
-function drawOverview(data) {
-  const c = newCanvas()
+function drawOverview(data, c = newCanvas()) {
   const d = data.days.filter(x => x.calendarDate && isNum(x.movement?.steps?.value))
     .sort((a, b) => a.calendarDate < b.calendarDate ? 1 : -1)[0]
   const date = d?.calendarDate || day(0), u = utc(date)
@@ -384,6 +390,69 @@ function drawOverview(data) {
   return c.getImage()
 }
 
+// ---------- Large overview: the four tiles, this week by day and sport, and the training load ----------
+function drawOverviewLarge(data) {
+  const c = newCanvas(382), x0 = 16, w = W - 32, bx = 166, bw = 166
+  drawOverview(data, c)
+  const title = (s, y) => text(c, s, x0 + 12, y + 10, 140, Font.semiboldSystemFont(13), color(INK))
+  const short = sec => !sec ? "–" : sec < 3570 ? Math.max(1, Math.round(sec / 60)) + "m" : (sec / 3600).toFixed(1) + "h"
+
+  // This week, Monday to Sunday
+  const y = 166, mon = -((new Date().getDay() + 6) % 7), list = (data.training || []).filter(a => a.date >= monday())
+  box(c, x0, y, w, 110, 14, color(INK, 0.08))
+  title("This week", y)
+  if (!data.training) text(c, "No data", bx, y + 46, bw, Font.semiboldSystemFont(13), color(GRAY), "center")
+  else {
+    const sum = f => list.filter(f).reduce((a, x) => a + x.sec, 0)
+    Object.entries({ swim: "Swim", bike: "Bike", run: "Run", lift: "Strength" }).forEach(([k, name], i) => {
+      const ry = y + 32 + i * 17.5, sec = sum(a => a.sport === k)
+      c.setFillColor(color(SPORT[k], sec ? 1 : 0.4))
+      c.fillEllipse(new Rect(x0 + 12, ry + 4, 7, 7))
+      text(c, name, x0 + 25, ry, 60, Font.regularSystemFont(12), color(GRAY))
+      text(c, short(sec), x0 + 76, ry, 46, Font.semiboldRoundedSystemFont(12), color(sec ? INK : GRAY), "right")
+    })
+    const col = bw / 7, foot = y + 86, tall = 66, days = [0, 1, 2, 3, 4, 5, 6].map(i => day(mon + i))
+    const most = Math.max(3600, ...days.map(d => sum(a => a.date === d)))
+    days.forEach((d, i) => {
+      const mid = bx + col * (i + 0.5), now = d === day(0), parts = Object.keys(SPORT).map(k => [k, sum(a => a.sport === k && a.date === d)]).filter(p => p[1])
+      if (!parts.length) box(c, mid - 6, foot - 3, 12, 3, 1.5, color(INK, 0.16))
+      let at = foot
+      parts.forEach(([k, sec]) => {
+        const h = Math.max(4, sec / most * (tall - 2 * (parts.length - 1)))
+        box(c, mid - 6, at - h, 12, h, 3, color(SPORT[k]))
+        at -= h + 2
+      })
+      text(c, "MTWTFSS"[i], mid - 10, foot + 5, 20, now ? Font.boldSystemFont(11) : Font.regularSystemFont(11), color(now ? INK : GRAY), "center")
+    })
+  }
+
+  // Training load: today's number on a scale with the optimal range in green
+  const ly = 284
+  box(c, x0, ly, w, 86, 14, color(INK, 0.08))
+  title("Training load", ly)
+  const now = data.load && loadDays(data.load)[27]
+  if (!now || !now.chronic) text(c, "No data", bx, ly + 34, bw, Font.semiboldSystemFont(13), color(GRAY), "center")
+  else {
+    const [word, hue] = loadStatus(now), end = Math.max(now.high * 1.3, now.acute * 1.1), px = v => bx + bw * v / end, by = ly + 40
+    text(c, Math.round(now.acute), x0 + 12, ly + 27, 110, Font.boldRoundedSystemFont(28), color(INK))
+    text(c, word, x0 + 12, ly + 61, 110, Font.semiboldSystemFont(12), color(hue))
+    box(c, bx, by, bw, 8, 4, color(INK, 0.16))
+    box(c, px(now.low), by, px(now.high) - px(now.low), 8, 4, color(GREEN))
+    c.setFillColor(color("#1A1A1A"))
+    c.fillEllipse(new Rect(px(now.acute) - 9, by - 5, 18, 18))
+    c.setFillColor(color(INK))
+    c.fillEllipse(new Rect(px(now.acute) - 6.5, by - 2.5, 13, 13))
+    const f = Font.regularSystemFont(11)
+    text(c, `Optimal ${Math.round(now.low)}–${Math.round(now.high)}`, bx, by + 18, bw, f, color(GRAY), "right")
+  }
+  return c.getImage()
+}
+
+const loadStatus = d => {
+  const ratio = d.chronic ? d.acute / d.chronic : 0
+  return !d.chronic ? ["No status", GRAY] : ratio < 0.8 ? ["Low", BLUE] : ratio < 1.5 ? ["Optimal", GREEN] : ratio < 2 ? ["High", ORANGE] : ["Very high", RED]
+}
+
 // ---------- Training load: four weeks, as in Garmin Connect ----------
 // Garmin publishes no formula, so this is an estimate, fitted to a chart in Garmin Connect:
 // acute = the last 10 days, each counting a tenth less than the day after it, scaled to a week.
@@ -410,7 +479,7 @@ function drawLoad(data) {
     return c.getImage()
   }
 
-  const [word, hue] = !now.chronic ? ["No status", GRAY] : ratio < 0.8 ? ["Low", BLUE] : ratio < 1.5 ? ["Optimal", GREEN] : ratio < 2 ? ["High", ORANGE] : ["Very high", RED]
+  const [word, hue] = loadStatus(now)
   const shown = Math.round(now.acute)
   text(c, shown, 16, 52, 104, Font.boldRoundedSystemFont(shown > 999 ? 34 : 42), color(INK))
   text(c, word, 17, 103, 100, Font.semiboldSystemFont(15), color(hue))
@@ -519,8 +588,8 @@ function drawPace(data) {
   return c.getImage()
 }
 
-const DRAW = { sleep: drawSleep, overview: drawOverview, load: drawLoad, pace: drawPace }
-const sizeOf = kind => kind === "pace" ? "large" : "medium"
+const DRAW = { sleep: drawSleep, overview: drawOverview, overviewLarge: drawOverviewLarge, load: drawLoad, pace: drawPace }
+const sizeOf = kind => kind === "pace" || kind === "overviewLarge" ? "large" : "medium"
 
 // ---------- Widget ----------
 function frame() {
@@ -594,30 +663,32 @@ if (app.check) {
 
 const wanted = String(args.widgetParameter || "").trim().toLowerCase()
 if (config.runsInWidget) {
-  const kind = DRAW[wanted] ? wanted : "overview"
-  Script.setWidget(config.widgetFamily === sizeOf(kind) ? await build(kind, false) : messageWidget(`Pick the ${sizeOf(kind)} size for this widget.`))
+  let kind = DRAW[wanted] ? wanted : "overview"
+  if (kind === "overview" && config.widgetFamily === "large") kind = "overviewLarge"
+  const sizes = kind.startsWith("overview") ? "medium or large" : sizeOf(kind)
+  Script.setWidget(config.widgetFamily === sizeOf(kind) ? await build(kind, false) : messageWidget(`Pick the ${sizes} size for this widget.`))
 } else {
   if (!Keychain.contains(KEY)) await askKey()
   if (!Keychain.contains(KEY)) return
   const a = new Alert()
   a.title = "Garmin widgets"
   a.message = "Version " + app.version()
-  for (const name of ["Preview sleep", "Preview overview", "Preview load", "Preview pace", "Check for updates", "Replace Garmin key"]) a.addAction(name)
+  for (const name of ["Preview sleep", "Preview overview", "Preview large overview", "Preview load", "Preview pace", "Check for updates", "Replace Garmin key"]) a.addAction(name)
   a.addCancelAction("Close")
   const pick = await a.presentSheet()
-  const kind = ["sleep", "overview", "load", "pace"][pick]
+  const kind = ["sleep", "overview", "overviewLarge", "load", "pace"][pick]
   if (kind) {
     const w = await build(kind, true)
     await (sizeOf(kind) === "large" ? w.presentLarge() : w.presentMedium())
   }
-  if (pick === 4) {
+  if (pick === 5) {
     const said = await app.update(), b = new Alert()
     b.title = said === "new" ? "Updated" : said === "same" ? "Up to date" : "Not updated"
     b.message = said === "new" ? "You now have version " + app.version() + ". Your widgets change at their next refresh." : said === "same" ? "You have the newest version." : said
     b.addAction("OK")
     await b.present()
   }
-  if (pick === 5) await askKey()
+  if (pick === 6) await askKey()
 }
 }
 // END OF GARMIN-WIDGETS
