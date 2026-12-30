@@ -58,3 +58,9 @@ TriGlance looks for a new version up to 4 times a day, after a widget has drawn 
 - **Claude:** AI was used to write the code. The widgets themselves don't use AI or connect to Claude.
 
 TriGlance connects to only two places: GitHub, to download updates, and Garmin, if you added a key. As with any download, GitHub can see that a device asked for the file, but TriGlance sends it nothing about you, your health or your workouts.
+
+## License
+
+Copyright © 2026 isanabria653. All rights reserved.
+
+You're welcome to install TriGlance and use it for yourself, for free, with its automatic updates. Please don't change it, republish it or sell it, in whole or in part. To share it, send people the link to this page. The full terms are in [LICENSE](LICENSE).
