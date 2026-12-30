@@ -17,7 +17,6 @@ Scriptable iPhone and iPad widgets for triathlon training. They show today's wor
 2. In Scriptable, make a new script, paste one of the first two files, and give it the same name.
 3. Run it once. It asks for your calendar and your race.
 4. Add a large or extra large Scriptable widget. In Edit Widget, choose the script and set When Interacting to Run Script.
-5. For a widget that opens on tomorrow's workout, run the script and choose Add widgets to the Script list. Then pick Tomorrow's Workout (or My Workout Tomorrow) under Script. Typing `tomorrow` as the Parameter does the same.
 
 ## Set up the Garmin widgets
 

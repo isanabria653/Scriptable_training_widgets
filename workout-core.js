@@ -1,4 +1,4 @@
-// WORKOUT-WIDGET 2
+// WORKOUT-WIDGET 3
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // The shared part of the Today's Workout widgets for Scriptable. The small starter scripts load this file and keep it up to date.
 // It holds no personal details: the calendar, the race and any key stay on each person's own device.
@@ -751,13 +751,10 @@ function drawWidget(v, family, r) {
   return w
 }
 
-// A script with tomorrow in its name opens on tomorrow. What is typed under Parameter comes first.
-const opensOn = parameter => /tomorrow/i.test(String(parameter || "").trim() || Script.name()) ? TODAY + 1 : TODAY
-
 async function build(family, parameter, action) {
   if (!settings.calendarId) return message("Set up your widget", "Open Scriptable and run this script once.")
   try {
-    const all = await loadWorkouts(!!action), start = opensOn(parameter), key = family + (start > TODAY ? "+1" : ""), r = race()
+    const all = await loadWorkouts(!!action), start = /tomorrow/i.test(parameter) ? TODAY + 1 : TODAY, key = family + (start > TODAY ? "+1" : ""), r = race()
     let v = viewOf(marked(all), key, start)
     if (action) {
       // The number of pages counts for 2 taps only.
@@ -773,17 +770,17 @@ async function build(family, parameter, action) {
   }
 }
 
-function drawLockScreen(all, family, day = TODAY) {
-  const w = new ListWidget(), one = all.find(x => x.d === day), when = sayDay(day)
+function drawLockScreen(all, family) {
+  const w = new ListWidget(), one = all.find(x => x.d === TODAY)
   const text = one ? one.title : "Nothing planned"
   if (family === "accessoryRectangular") {
     w.addText(text).font = Font.semiboldSystemFont(15)
-    w.addText(one ? (one.did ? "Done" : facts(one) || when) : when).font = Font.regularSystemFont(14)
+    w.addText(one ? (one.did ? "Done" : facts(one) || "Today") : "Today").font = Font.regularSystemFont(14)
   } else if (family === "accessoryCircular") {
-    const r = race(), a = w.addText(r ? r.big : one ? SPORTS[one.sport].name : "Rest"), b = w.addText(r ? r.unit : when.toLowerCase())
+    const r = race(), a = w.addText(r ? r.big : one ? SPORTS[one.sport].name : "Rest"), b = w.addText(r ? r.unit : "today")
     a.font = Font.boldRoundedSystemFont(20); a.minimumScaleFactor = 0.5; a.lineLimit = 1; a.centerAlignText()
     b.font = Font.regularSystemFont(11); b.centerAlignText()
-  } else w.addText(one ? SPORTS[one.sport].name + (one.did ? " done" : one.time ? " " + one.time : " " + when.toLowerCase()) : "No workout " + when.toLowerCase())
+  } else w.addText(one ? SPORTS[one.sport].name + (one.did ? " done" : one.time ? " " + one.time : " today") : "No workout today")
   return w
 }
 
@@ -904,27 +901,6 @@ async function checkUpdates() {
   await tell(said === "new" ? "Updated" : said === "same" ? "Up to date" : "No update now", words + (app.version ? "\n\nVersion " + app.version() : ""))
 }
 
-// Puts a copy of this script in Scriptable's list that opens on tomorrow, so that you pick it under Script and type nothing.
-const PICK = app.garmin ? "My Workout Tomorrow" : "Tomorrow's Workout"
-function addPick() {
-  const own = Script.name(), mine = `store: "${app.store}"`
-  for (const from of ["iCloud", "local"]) {
-    let files, dir, text
-    try {
-      files = FileManager[from]()
-      dir = files.documentsDirectory()
-      if (!files.fileExists(files.joinPath(dir, own + ".js"))) continue
-      text = files.readString(files.joinPath(dir, own + ".js"))
-    } catch (e) { continue }
-    if (!text || !text.includes(mine)) continue
-    const path = files.joinPath(dir, PICK + ".js")
-    if (files.fileExists(path) && !files.readString(path).includes(mine)) return ["Not added", `You already have another script named ${PICK}. Rename that one, then try again.`]
-    files.writeString(path, text)
-    return ["Added", `In Edit Widget, tap Script and pick ${own} for today or ${PICK} for tomorrow. Leave Parameter empty, and set When Interacting to Run Script.`]
-  }
-  return ["Not added", "This script's file wasn't found. You can still type tomorrow under Parameter."]
-}
-
 async function menu() {
   const portrait = typeof new ListWidget().presentExtraLargePortrait === "function"
   const items = [["Open my workouts", () => openPage(TODAY)],
@@ -932,7 +908,6 @@ async function menu() {
     Device.isPad() ? ["Preview extra large", async () => (await build("extraLarge", "")).presentExtraLarge()] :
       portrait ? ["Preview extra large", async () => (await build("extraLargePortrait", "")).presentExtraLargePortrait()] : null,
     ["Change race", chooseRace], ["Change calendar", chooseCalendar],
-    Script.name() !== PICK ? ["Add widgets to the Script list", () => tell(...addPick())] : null,
     app.garmin ? ["Garmin this week", showGarmin] : null, app.garmin ? ["Garmin key", askKey] : null, app.update ? ["Check for updates", checkUpdates] : null].filter(Boolean)
   const a = new Alert(), r = race()
   a.title = app.title
@@ -952,7 +927,7 @@ if (app.check) {
   settings.picks = {}
   for (const family of ["small", "medium", "large", "extraLarge", "extraLargePortrait"]) for (const start of [TODAY, mondayOf(TODAY) + 1, mondayOf(TODAY) + 6])
     for (const x of [r, null]) drawWidget(viewOf(week, "test", start), family, x)
-  for (const family of ["accessoryRectangular", "accessoryCircular", "accessoryInline"]) drawLockScreen(week, family, opensOn("tomorrow"))
+  drawLockScreen(week, "accessoryRectangular")
   page(week, TODAY)
   return true
 }
@@ -961,7 +936,7 @@ if (config.runsInWidget || config.runsInAccessoryWidget) {
   if (family.startsWith("accessory")) {
     let all = []
     try { all = marked(await loadWorkouts()) } catch (e) {}
-    Script.setWidget(drawLockScreen(all, family, opensOn(args.widgetParameter)))
+    Script.setWidget(drawLockScreen(all, family))
   } else Script.setWidget(await build(family, args.widgetParameter || "", args.widgetAction && args.widgetAction.id))
 } else {
   const asked = Number((args.queryParameters || {}).view)
