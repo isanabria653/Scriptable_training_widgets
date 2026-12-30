@@ -38,10 +38,6 @@ Tap a workout's icon to check it off, and tap a day to see its workouts. Instead
 
 Garmin's Personal API gives the load of each workout, but not acute load, chronic load or the optimal range. TriGlance estimates them on your device, so its numbers can differ from the ones in Garmin Connect.
 
-## If you used the older scripts
-
-TriGlance replaces Today's Workout, My Workout and Garmin Widgets. Set it up as above, on the same device. It starts with the calendar, race, checks and Garmin key that you already saved. Then pick TriGlance for your widgets in Edit Widget, and delete the older scripts. Until you do, they keep working, but they get no more updates.
-
 ## Updates
 
 TriGlance looks for a new version up to 4 times a day, after a widget has drawn itself. It tries a new version out first, and keeps the one it has if the download fails or the new version doesn't work. New versions are tried on the owner's own phone first, on the `test` branch, and then move to `main`, which everyone else gets. To update at once, run TriGlance and choose Check for updates.
