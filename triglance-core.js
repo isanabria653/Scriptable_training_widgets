@@ -1343,7 +1343,7 @@ function drawLoad(data) {
   return c.getImage()
 }
 
-// ----- Performance: fitness, fatigue and form, as in the Performance Management Chart of TrainingPeaks, but from Garmin's load
+// ----- Performance: fitness, fatigue and form, as in the Performance Management Chart of TrainingPeaks, but from Garmin's load, with the training load below
 // Each day, fitness moves 1/42 of the way to that day's load, and fatigue 1/7. Form = fitness minus fatigue of the day before.
 // The days ahead have no load, to show how fitness, fatigue and form change with rest.
 const AHEAD = 14
@@ -1385,14 +1385,16 @@ function drawPerformance(data) {
   }
 
   // Today's numbers. Their dots are the legend of the chart.
-  const HUE = { fitness: "#3B8CFF", fatigue: "#E0559A", form: "#C98500" }
+  const HUE = { fitness: "#3B8CFF", fatigue: "#E0559A" }
   const whole = v => Math.round(v) || 0, sign = v => (whole(v) > 0 ? "+" : whole(v) < 0 ? "\u2212" : "") + Math.abs(whole(v))
-  ;[["Fitness", whole(now.fitness), "6-week load", HUE.fitness], ["Fatigue", whole(now.fatigue), "7-day load", HUE.fatigue], ["Form", sign(now.form), formWord(now.form), HUE.form]].forEach(([name, v, sub, hue], n) => {
+  ;[["Fitness", whole(now.fitness), "6-week load", HUE.fitness], ["Fatigue", whole(now.fatigue), "7-day load", HUE.fatigue], ["Form", sign(now.form), formWord(now.form)]].forEach(([name, v, sub, hue], n) => {
     const x = 16 + n * 113.5
     box(c, x, 38, 105, 76, 14, color(INK, 0.08))
-    c.setFillColor(color(hue))
-    c.fillEllipse(new Rect(x + 12, 51, 8, 8))
-    text(c, name, x + 25, 47, 76, Font.semiboldSystemFont(12), color(INK))
+    if (hue) {
+      c.setFillColor(color(hue))
+      c.fillEllipse(new Rect(x + 12, 51, 8, 8))
+    }
+    text(c, name, x + (hue ? 25 : 12), 47, 76, Font.semiboldSystemFont(12), color(INK))
     text(c, v, x + 12, 62, 88, Font.boldRoundedSystemFont(28), color(INK))
     text(c, sub, x + 12, 94, 90, Font.regularSystemFont(11), color(GRAY))
   })
@@ -1417,28 +1419,29 @@ function drawPerformance(data) {
     c.fillEllipse(new Rect(pts[today][0] - 3.5, pts[today][1] - 3.5, 7, 7))
   }
 
-  line(c, [[px(today), 128], [px(today), 354]], 0.7, color(INK, 0.3))
+  line(c, [[px(today), 132], [px(today), 250]], 0.7, color(INK, 0.3))
   // Fitness and fatigue
   const most = Math.max(5, ...days.map(d => Math.max(d.fitness, d.fatigue))), step = stepOf(most, 3), top = Math.ceil(most / step) * step
-  const py = v => 232 - 100 * v / top
+  const py = v => 250 - 114 * v / top
   grid(py, Array.from({ length: top / step + 1 }, (_, n) => n * step))
   curve("fitness", py, true)
   curve("fatigue", py)
-  // Form, on its own scale around zero
-  const span = Math.max(5, ...days.map(d => Math.abs(d.form))), high = Math.max(0, ...days.map(d => d.form)), low = Math.min(0, ...days.map(d => d.form))
-  const fs = stepOf(span, 2), up = Math.ceil(high / fs) * fs, down = Math.floor(low / fs) * fs, fy = v => 250 + 56 * (up - v) / (up - down || 1)
-  grid(fy, Array.from({ length: (up - down) / fs + 1 }, (_, n) => down + n * fs))
-  curve("form", fy)
-  // Each day's load
-  const peak = Math.max(...days.map(d => d.load)), wide = Math.min(8, (x1 - x0) / days.length * 0.65)
-  line(c, [[x0, 354], [x1, 354]], 0.7, color(INK, 0.3))
-  days.forEach((d, i) => { if (d.load) { const h = Math.max(1.5, 30 * d.load / peak); box(c, Math.max(x0, px(i) - wide / 2), 354 - h, wide, h, 1, color(INK, 0.6)) } })
-  text(c, "Daily", x1, 329, 28, f, color(GRAY), "right")
-  text(c, "load", x1, 341, 28, f, color(GRAY), "right")
   const label = i => { const d = utc(day(i)); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}` }
-  text(c, label(days[0].i), x0, 359, 60, f, color(GRAY))
-  text(c, "Today", px(today) - 25, 359, 50, f, color(INK), "center")
-  text(c, "If you rest", x1 - 32, 359, 60, f, color(GRAY), "right")
+  text(c, label(days[0].i), x0, 256, 60, f, color(GRAY))
+  text(c, "Today", px(today) - 25, 256, 50, f, color(INK), "center")
+  text(c, "If you rest", x1 - 32, 256, 60, f, color(GRAY), "right")
+
+  // Training load: four weeks against the optimal range, as in the load widget
+  const ly = 284, load = loadDays(data.load), last = load[27], [word, hue] = loadStatus(last)
+  box(c, 16, ly, W - 32, 86, 14, color(INK, 0.08))
+  text(c, "Training load", 28, ly + 10, 110, Font.semiboldSystemFont(12), color(INK))
+  text(c, whole(last.acute), 28, ly + 25, 100, Font.boldRoundedSystemFont(28), color(INK))
+  text(c, word, 28, ly + 60, 100, Font.semiboldSystemFont(12), color(hue))
+  const lx = i => 150 + 182 * i / 27, peak = Math.max(1, ...load.map(d => Math.max(d.acute, d.high))), at = v => ly + 72 - 58 * v / peak
+  shape(c, load.map((d, i) => [lx(i), at(d.high)]).concat(load.map((d, i) => [lx(i), at(d.low)]).reverse()), color(GREEN, 0.45))
+  for (let i = 1; i < 28; i++) line(c, [[lx(i - 1), at(load[i - 1].acute)], [lx(i), at(load[i].acute)]], 1.8, color(INK))
+  c.setFillColor(color(INK))
+  c.fillEllipse(new Rect(lx(27) - 3.5, at(last.acute) - 3.5, 7, 7))
   return c.getImage()
 }
 
