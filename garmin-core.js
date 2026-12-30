@@ -1,9 +1,9 @@
-// GARMIN-WIDGETS 2
+// GARMIN-WIDGETS 3
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your Garmin key and your data stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin, with your own key.
 // The shared part of the Garmin widgets for Scriptable. The small starter script loads this file and keeps it up to date.
-// It holds no personal details. Widget Parameters: sleep, overview, load, pace. All are medium size.
+// It holds no personal details. Widget Parameters: sleep, overview, load (medium size), pace (large size).
 module.exports.run = async app => {
 const HOST = "https://personal.connectapi.garmin.com"
 const KEY = "garmin_personal_api_key"
@@ -163,9 +163,9 @@ function clock(min) {
   return `${HOUR12 ? h % 12 || 12 : h}:${String(m % 60).padStart(2, "0")}`
 }
 
-function newCanvas() {
+function newCanvas(h = H) {
   const c = new DrawContext()
-  c.size = new Size(W, H)
+  c.size = new Size(W, h)
   c.opaque = false
   c.respectScreenScale = true
   return c
@@ -474,41 +474,45 @@ function sportIcon(c, sport, x, y, s, col) {
 }
 
 function drawPace(data) {
-  const c = newCanvas(), units = unitsOf(), gap = 8, cw = (W - 24 - gap * 2) / 3, top = 12, ch = H - 24
+  const tall = 382, c = newCanvas(tall), units = unitsOf(), gap = 8, cw = W - 24, ch = (tall - 24 - gap * 2) / 3
   const from = utc(day(-27)).getTime(), span = 28 * 86400000
   ;[["swim", "Swim", "No swims"], ["bike", "Bike", "No rides"], ["run", "Run", "No runs"]].forEach(([sport, name, none], n) => {
-    const x = 12 + n * (cw + gap), col = SPORT[sport], [unit, say] = units[sport]
+    const x = 12, top = 12 + n * (ch + gap), col = SPORT[sport], [unit, say] = units[sport]
     const list = data.pace.filter(a => a.sport === sport).map(a => ({ ...a, t: (Date.parse(a.start + "Z") - from) / span }))
       .filter(a => a.t >= 0 && a.t <= 1).sort((a, b) => a.t - b.t)
-    box(c, x, top, cw, ch, 14, color(col, 0.17))
-    sportIcon(c, sport, x + 10, top + 10, 15, color(col))
-    text(c, name, x + 30, top + 9, 50, Font.semiboldSystemFont(13), color(INK))
-    text(c, "4 wk", x + cw - 60, top + 11, 50, Font.regularSystemFont(10.5), color(GRAY), "right")
-    if (!list.length) {
-      text(c, none, x, top + 58, cw, Font.semiboldSystemFont(13), color(GRAY), "center")
-      text(c, "in 4 weeks", x, top + 76, cw, Font.regularSystemFont(11), color(GRAY), "center")
-      return
-    }
+    box(c, x, top, cw, ch, 16, color(col, 0.17))
+    sportIcon(c, sport, x + 12, top + 13, 17, color(col))
+    text(c, name, x + 35, top + 13, 60, Font.semiboldSystemFont(14), color(INK))
+    if (!list.length) return text(c, none + " in the last 4 weeks", x + 100, top + ch / 2 - 9, cw - 112, Font.mediumSystemFont(13), color(GRAY), "center")
+
     // The average over all of the distance, so a long workout counts for more than a short one.
     const mean = list.reduce((a, p) => a + p.dist, 0) / list.reduce((a, p) => a + p.dist / p.speed, 0)
-    text(c, say(mean), x + 10, top + 28, cw - 12, Font.boldRoundedSystemFont(26), color(INK))
-    text(c, data.stale ? staleNote(data) : `avg ${unit}`, x + 10, top + 59, cw - 14, Font.regularSystemFont(11), color(GRAY))
+    text(c, say(mean), x + 12, top + 41, 96, Font.boldRoundedSystemFont(28), color(INK))
+    text(c, data.stale ? staleNote(data) : `avg ${unit}`, x + 12, top + 76, 96, Font.regularSystemFont(12), color(GRAY))
 
     // Higher is faster. Pace is plotted as pace, speed as speed.
-    const val = p => sport === "bike" ? p.speed : -1 / p.speed, all = list.map(val)
-    const mid = (Math.max(...all) + Math.min(...all)) / 2, half = Math.max((Math.max(...all) - Math.min(...all)) / 2, Math.abs(mid) * 0.05)
-    const y0 = top + ch - 14, y1 = top + 84, x0 = x + 13, x1 = x + cw - 13
-    const px = p => x0 + (x1 - x0) * p.t, py = p => (y0 + y1) / 2 - (val(p) - mid) / half * (y0 - y1) / 2
-    const pts = list.map(p => [px(p), py(p)])
-    line(c, [[x0, top + ch - 8], [x1, top + ch - 8]], 0.7, color(INK, 0.16))
-    if (pts.length > 1) {
-      shape(c, [...pts, [pts[pts.length - 1][0], top + ch - 8], [pts[0][0], top + ch - 8]], color(col, 0.22))
+    const isSpeed = sport === "bike", val = p => isSpeed ? p.speed : -1 / p.speed, back = v => isSpeed ? v : -1 / v, all = list.map(val)
+    const mid = (Math.max(...all) + Math.min(...all)) / 2, half = Math.max((Math.max(...all) - Math.min(...all)) * 0.6, Math.abs(mid) * 0.06)
+    const x0 = x + 146, x1 = x + cw - 16, y1 = top + 17, y0 = top + ch - 28, f = Font.regularSystemFont(10)
+    const px = t => x0 + (x1 - x0) * t, py = v => (y0 + y1) / 2 - (v - mid) / half * (y0 - y1) / 2
+    for (const v of [mid + half, mid, mid - half]) {
+      line(c, [[x0, py(v)], [x1, py(v)]], 0.7, color(INK, 0.14))
+      text(c, say(back(v)), x0 - 40, py(v) - 6.5, 34, f, color(GRAY), "right")
+    }
+    const label = i => { const d = utc(day(i)); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}` }
+    text(c, label(-27), x0, y0 + 6, 50, f, color(GRAY))
+    text(c, label(-13), (x0 + x1) / 2 - 25, y0 + 6, 50, f, color(GRAY), "center")
+    text(c, "Today", x1 - 50, y0 + 6, 50, f, color(GRAY), "right")
+
+    const pts = list.map(p => [px(p.t), py(val(p))]), last = pts.length - 1
+    if (last > 0) {
+      shape(c, [...pts, [pts[last][0], y0], [pts[0][0], y0]], color(col, 0.22))
       // One piece at a time: a sharp turn in a single line would grow a spike.
-      for (let i = 1; i < pts.length; i++) line(c, [pts[i - 1], pts[i]], 1.8, color(col))
+      for (let i = 1; i <= last; i++) line(c, [pts[i - 1], pts[i]], 2, color(col))
     }
     pts.forEach(([a, b], i) => {
-      const r = i === pts.length - 1 ? 3.5 : 2.3
-      c.setFillColor(color(i === pts.length - 1 ? INK : col))
+      const r = i === last ? 4 : 2.8
+      c.setFillColor(color(i === last ? INK : col))
       c.fillEllipse(new Rect(a - r, b - r, r * 2, r * 2))
     })
   })
@@ -516,6 +520,7 @@ function drawPace(data) {
 }
 
 const DRAW = { sleep: drawSleep, overview: drawOverview, load: drawLoad, pace: drawPace }
+const sizeOf = kind => kind === "pace" ? "large" : "medium"
 
 // ---------- Widget ----------
 function frame() {
@@ -589,9 +594,8 @@ if (app.check) {
 
 const wanted = String(args.widgetParameter || "").trim().toLowerCase()
 if (config.runsInWidget) {
-  Script.setWidget(config.widgetFamily === "medium"
-    ? await build(DRAW[wanted] ? wanted : "overview", false)
-    : messageWidget("Pick the medium size for this widget."))
+  const kind = DRAW[wanted] ? wanted : "overview"
+  Script.setWidget(config.widgetFamily === sizeOf(kind) ? await build(kind, false) : messageWidget(`Pick the ${sizeOf(kind)} size for this widget.`))
 } else {
   if (!Keychain.contains(KEY)) await askKey()
   if (!Keychain.contains(KEY)) return
@@ -602,7 +606,10 @@ if (config.runsInWidget) {
   a.addCancelAction("Close")
   const pick = await a.presentSheet()
   const kind = ["sleep", "overview", "load", "pace"][pick]
-  if (kind) await (await build(kind, true)).presentMedium()
+  if (kind) {
+    const w = await build(kind, true)
+    await (sizeOf(kind) === "large" ? w.presentLarge() : w.presentMedium())
+  }
   if (pick === 4) {
     const said = await app.update(), b = new Alert()
     b.title = said === "new" ? "Updated" : said === "same" ? "Up to date" : "Not updated"

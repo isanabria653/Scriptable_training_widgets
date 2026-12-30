@@ -23,7 +23,7 @@ Scriptable iPhone and iPad widgets for triathlon training. They show today's wor
 1. Sign in to Garmin Connect in a web browser and create a key on the [Personal API Key page](https://connect.garmin.com/app/settings/personalApiToken). Garmin shows it only once, so save it in a password manager and never share it.
 2. In Scriptable, make a new script, paste `Garmin Widgets.js`, and name it Garmin Widgets.
 3. Run it once and paste your key when it asks.
-4. Add a medium Scriptable widget. In Edit Widget, choose the script and type one of these as the Parameter:
+4. Add a Scriptable widget, large for `pace` and medium for the others. In Edit Widget, choose the script and type one of these as the Parameter:
 
 | Parameter | What it shows |
 | --- | --- |
