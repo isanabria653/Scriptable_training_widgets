@@ -8,7 +8,7 @@ Scriptable iPhone and iPad widgets for triathlon training. They show today's wor
 | --- | --- |
 | `Today's Workout.js` | The widget for a TrainingPeaks calendar, or any other calendar with workouts. Paste this into Scriptable. |
 | `My Workout.js` | The same widget, which also checks off workouts from your own Garmin account. It needs a Garmin Personal API key. |
-| `Garmin Widgets.js` | Three widgets from your own Garmin account: sleep, daily overview and training load. It needs a Garmin Personal API key. |
+| `Garmin Widgets.js` | Four widgets from your own Garmin account: sleep, daily overview, training load and pace. It needs a Garmin Personal API key. |
 | `workout-core.js`, `garmin-core.js` | The parts that the scripts above load and keep up to date. You don't paste these. |
 
 ## Set up the workout widgets
@@ -30,6 +30,7 @@ Scriptable iPhone and iPad widgets for triathlon training. They show today's wor
 | `sleep` | Last night's score, length and stages, with your last seven nights |
 | `overview` | Sleep score, Body Battery, steps, and swim, bike, run and strength time this week |
 | `load` | Acute training load over four weeks, against your optimal range |
+| `pace` | Swim and run pace and bike speed for each workout of the last four weeks, with the average |
 
 Garmin's Personal API gives the load of each workout, but not acute load, chronic load or the optimal range. The `load` widget estimates them on your device, so its numbers can differ from the ones in Garmin Connect.
 

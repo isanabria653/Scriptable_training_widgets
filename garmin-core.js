@@ -1,9 +1,9 @@
-// GARMIN-WIDGETS 1
+// GARMIN-WIDGETS 2
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your Garmin key and your data stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin, with your own key.
 // The shared part of the Garmin widgets for Scriptable. The small starter script loads this file and keeps it up to date.
-// It holds no personal details. Widget Parameters: sleep, overview, load. All are medium size.
+// It holds no personal details. Widget Parameters: sleep, overview, load, pace. All are medium size.
 module.exports.run = async app => {
 const HOST = "https://personal.connectapi.garmin.com"
 const KEY = "garmin_personal_api_key"
@@ -69,6 +69,7 @@ async function download(kind) {
     return text ? JSON.parse(text) : null
   }
   if (kind === "load") return { at: Date.now(), load: await getLoads(get) }
+  if (kind === "pace") return { at: Date.now(), pace: await getPaces(get) }
   const from = day(-6), to = day(0), range = `?startDate=${from}&endDate=${to}`
   const sleep = await get("/sleep-service/sleep/dailySleepSummariesByDate" + range)
   const days = await get("/usersummary-service/v2/dailysummaries" + range)
@@ -101,15 +102,29 @@ function trainingOf(list) {
     .filter(a => a.sport)
 }
 
-// Garmin's load for each workout, for the 28 days of the chart and the 27 days that the first of them looks back on.
-async function getLoads(get) {
+async function getActivities(get, from) {
   const size = 99, all = []
   for (let page = 0; page < 5; page++) {
     const list = await get("/activitylist-service/activities/search/activities" +
-      `?start=${page * size}&limit=${size}&excludeChildren=false&startDate=${day(-54)}&endDate=${day(0)}`) || []
+      `?start=${page * size}&limit=${size}&excludeChildren=false&startDate=${from}&endDate=${day(0)}`) || []
     all.push(...list)
     if (list.length < size) break
   }
+  return all
+}
+
+// How fast each swim, ride and run of the last 28 days was, in meters per second. Rides under 15 minutes do not count.
+async function getPaces(get) {
+  return (await getActivities(get, day(-27))).map(a => {
+    const sport = sportOf(String(a.activityType?.typeKey || "").toLowerCase()), sec = a.movingDuration > 0 ? a.movingDuration : a.duration
+    const speed = a.averageSpeed > 0 ? a.averageSpeed : a.distance / sec
+    return { sport, speed, dist: a.distance, long: a.duration, start: String(a.startTimeLocal || "").replace(" ", "T") }
+  }).filter(a => ["swim", "bike", "run"].includes(a.sport) && a.dist > 0 && a.speed > 0 && isFinite(a.speed) && (a.sport !== "bike" || a.long >= 900))
+}
+
+// Garmin's load for each workout, for the 28 days of the chart and the 27 days that the first of them looks back on.
+async function getLoads(get) {
+  const all = await getActivities(get, day(-54))
   // A triathlon has a load as a whole or for each leg: count it once.
   const has = a => a.activityTrainingLoad > 0
   const legs = new Set(all.filter(a => a.parentId && has(a)).map(a => a.parentId))
@@ -120,10 +135,10 @@ async function getLoads(get) {
 // The last good download is kept on the phone, for when there is no connection.
 async function getData(force, kind) {
   const fm = FileManager.local()
-  const file = fm.joinPath(fm.documentsDirectory(), kind === "load" ? "garmin-load-cache.json" : "garmin-widgets-cache.json")
+  const file = fm.joinPath(fm.documentsDirectory(), kind === "load" || kind === "pace" ? `garmin-${kind}-cache.json` : "garmin-widgets-cache.json")
   let old = null
   try { if (fm.fileExists(file)) old = JSON.parse(fm.readString(file)) } catch (e) {}
-  if (!force && old && (old.load || old.training !== undefined) && Date.now() - old.at < 10 * 60000) return old
+  if (!force && old && (old.load || old.pace || old.training !== undefined) && Date.now() - old.at < 10 * 60000) return old
   try {
     const data = await download(kind)
     fm.writeString(file, JSON.stringify(data))
@@ -424,7 +439,83 @@ function drawLoad(data) {
   return c.getImage()
 }
 
-const DRAW = { sleep: drawSleep, overview: drawOverview, load: drawLoad }
+// ---------- Pace: each swim, ride and run of four weeks ----------
+// Miles and yards where the device's region uses them.
+function unitsOf() {
+  const region = (Device.locale().match(/[_-]([A-Z]{2})(?![A-Za-z])/) || [])[1]
+  const pace = (meters) => v => { const t = Math.round(meters / v); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}` }
+  const miles = ["US", "GB", "LR", "MM"].includes(region)
+  return {
+    swim: region === "US" ? ["/100 yd", pace(91.44)] : ["/100 m", pace(100)],
+    bike: miles ? ["mph", v => (v * 2.236936).toFixed(1)] : ["km/h", v => (v * 3.6).toFixed(1)],
+    run: miles ? ["/mi", pace(1609.344)] : ["/km", pace(1000)],
+  }
+}
+
+function sportIcon(c, sport, x, y, s, col) {
+  const at = list => list.map(([a, b]) => [x + a * s, y + b * s]), w = s * 0.11
+  const disc = (a, b, r) => { c.setFillColor(col); c.fillEllipse(new Rect(x + (a - r) * s, y + (b - r) * s, r * 2 * s, r * 2 * s)) }
+  if (sport === "swim") {
+    disc(0.8, 0.22, 0.12)
+    line(c, at([[0.12, 0.3], [0.42, 0.16], [0.66, 0.48]]), w, col)
+    for (const h of [0.62, 0.86]) line(c, at(Array.from({ length: 17 }, (_, i) => [i / 16, h + 0.06 * Math.sin(i / 16 * Math.PI * 4)])), w, col)
+  } else if (sport === "bike") {
+    for (const a of [0.2, 0.8]) arc(c, x + a * s, y + 0.68 * s, s * 0.17, w, 0, 360, col)
+    line(c, at([[0.2, 0.68], [0.36, 0.36], [0.68, 0.36], [0.48, 0.68], [0.2, 0.68]]), w * 0.9, col)
+    line(c, at([[0.36, 0.36], [0.48, 0.68]]), w * 0.9, col)
+    line(c, at([[0.8, 0.68], [0.64, 0.2], [0.78, 0.2]]), w * 0.9, col)
+    line(c, at([[0.28, 0.27], [0.44, 0.27]]), w, col)
+  } else {
+    disc(0.66, 0.13, 0.12)
+    line(c, at([[0.56, 0.3], [0.44, 0.58], [0.64, 0.72], [0.58, 0.98]]), w * 1.2, col)
+    line(c, at([[0.44, 0.58], [0.32, 0.8], [0.08, 0.8]]), w * 1.2, col)
+    line(c, at([[0.18, 0.5], [0.3, 0.32], [0.56, 0.3], [0.7, 0.48], [0.9, 0.46]]), w, col)
+  }
+}
+
+function drawPace(data) {
+  const c = newCanvas(), units = unitsOf(), gap = 8, cw = (W - 24 - gap * 2) / 3, top = 12, ch = H - 24
+  const from = utc(day(-27)).getTime(), span = 28 * 86400000
+  ;[["swim", "Swim", "No swims"], ["bike", "Bike", "No rides"], ["run", "Run", "No runs"]].forEach(([sport, name, none], n) => {
+    const x = 12 + n * (cw + gap), col = SPORT[sport], [unit, say] = units[sport]
+    const list = data.pace.filter(a => a.sport === sport).map(a => ({ ...a, t: (Date.parse(a.start + "Z") - from) / span }))
+      .filter(a => a.t >= 0 && a.t <= 1).sort((a, b) => a.t - b.t)
+    box(c, x, top, cw, ch, 14, color(col, 0.17))
+    sportIcon(c, sport, x + 10, top + 10, 15, color(col))
+    text(c, name, x + 30, top + 9, 50, Font.semiboldSystemFont(13), color(INK))
+    text(c, "4 wk", x + cw - 60, top + 11, 50, Font.regularSystemFont(10.5), color(GRAY), "right")
+    if (!list.length) {
+      text(c, none, x, top + 58, cw, Font.semiboldSystemFont(13), color(GRAY), "center")
+      text(c, "in 4 weeks", x, top + 76, cw, Font.regularSystemFont(11), color(GRAY), "center")
+      return
+    }
+    // The average over all of the distance, so a long workout counts for more than a short one.
+    const mean = list.reduce((a, p) => a + p.dist, 0) / list.reduce((a, p) => a + p.dist / p.speed, 0)
+    text(c, say(mean), x + 10, top + 28, cw - 12, Font.boldRoundedSystemFont(26), color(INK))
+    text(c, data.stale ? staleNote(data) : `avg ${unit}`, x + 10, top + 59, cw - 14, Font.regularSystemFont(11), color(GRAY))
+
+    // Higher is faster. Pace is plotted as pace, speed as speed.
+    const val = p => sport === "bike" ? p.speed : -1 / p.speed, all = list.map(val)
+    const mid = (Math.max(...all) + Math.min(...all)) / 2, half = Math.max((Math.max(...all) - Math.min(...all)) / 2, Math.abs(mid) * 0.05)
+    const y0 = top + ch - 14, y1 = top + 84, x0 = x + 13, x1 = x + cw - 13
+    const px = p => x0 + (x1 - x0) * p.t, py = p => (y0 + y1) / 2 - (val(p) - mid) / half * (y0 - y1) / 2
+    const pts = list.map(p => [px(p), py(p)])
+    line(c, [[x0, top + ch - 8], [x1, top + ch - 8]], 0.7, color(INK, 0.16))
+    if (pts.length > 1) {
+      shape(c, [...pts, [pts[pts.length - 1][0], top + ch - 8], [pts[0][0], top + ch - 8]], color(col, 0.22))
+      // One piece at a time: a sharp turn in a single line would grow a spike.
+      for (let i = 1; i < pts.length; i++) line(c, [pts[i - 1], pts[i]], 1.8, color(col))
+    }
+    pts.forEach(([a, b], i) => {
+      const r = i === pts.length - 1 ? 3.5 : 2.3
+      c.setFillColor(color(i === pts.length - 1 ? INK : col))
+      c.fillEllipse(new Rect(a - r, b - r, r * 2, r * 2))
+    })
+  })
+  return c.getImage()
+}
+
+const DRAW = { sleep: drawSleep, overview: drawOverview, load: drawLoad, pace: drawPace }
 
 // ---------- Widget ----------
 function frame() {
@@ -487,8 +578,9 @@ if (app.check) {
     days: [{ calendarDate: day(0), movement: { steps: { value: 6000, goal: 9000 } }, heartRate: { restingValue: 50 }, bodyBattery: { latestValue: 40, chargedValue: 60 } }],
     training: Object.keys(SPORT).map(sport => ({ date: day(0), sport, sec: 3000 })),
     load: list((date, i) => ({ date, v: i % 3 * 60 }), 55),
+    pace: ["swim", "bike", "run"].flatMap((sport, n) => list((date, i) => ({ sport, speed: n * 3 + 1 + i % 4 / 9, dist: 2000, long: 2000, start: date + "T07:00:00" }), 28 - n * 27 / 2 | 0)),
   }
-  const none = { at: Date.now(), sleep: [], days: [], training: null, load: [] }
+  const none = { at: Date.now(), sleep: [], days: [], training: null, load: [], pace: [] }
   for (const kind in DRAW) for (const data of [full, none, { ...full, stale: true }]) if (!DRAW[kind](data)) throw new Error("No picture for " + kind)
   if (!(loadDays(full.load)[27].acute > 0) || !sportOf("lap_swimming")) throw new Error("Wrong numbers")
   messageWidget("Test")
@@ -506,19 +598,19 @@ if (config.runsInWidget) {
   const a = new Alert()
   a.title = "Garmin widgets"
   a.message = "Version " + app.version()
-  for (const name of ["Preview sleep", "Preview overview", "Preview load", "Check for updates", "Replace Garmin key"]) a.addAction(name)
+  for (const name of ["Preview sleep", "Preview overview", "Preview load", "Preview pace", "Check for updates", "Replace Garmin key"]) a.addAction(name)
   a.addCancelAction("Close")
   const pick = await a.presentSheet()
-  const kind = ["sleep", "overview", "load"][pick]
+  const kind = ["sleep", "overview", "load", "pace"][pick]
   if (kind) await (await build(kind, true)).presentMedium()
-  if (pick === 3) {
+  if (pick === 4) {
     const said = await app.update(), b = new Alert()
     b.title = said === "new" ? "Updated" : said === "same" ? "Up to date" : "Not updated"
     b.message = said === "new" ? "You now have version " + app.version() + ". Your widgets change at their next refresh." : said === "same" ? "You have the newest version." : said
     b.addAction("OK")
     await b.present()
   }
-  if (pick === 4) await askKey()
+  if (pick === 5) await askKey()
 }
 }
 // END OF GARMIN-WIDGETS
