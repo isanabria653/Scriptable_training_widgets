@@ -1,12 +1,12 @@
-// Today's Workout for Scriptable. Paste this once: it loads the widget from GitHub and keeps it up to date by itself.
-// Run it once in Scriptable to set it up. In Edit Widget, set "When Interacting" to "Run Script".
+// TriGlance: triathlon training widgets for Scriptable. Paste this once. It loads the widgets from GitHub and keeps them up to date by itself.
+// Name it TriGlance and run it once to set it up. In Edit Widget, set "When Interacting" to "Run Script".
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your calendar, race and any Garmin key stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin with your own key, if you add one.
-const SOURCE = "https://raw.githubusercontent.com/isanabria653/Scriptable_training_widgets/main/"
-const app = { title: "Today's Workout", store: "todays-workout" }
+const SOURCE = "https://raw.githubusercontent.com/isanabria653/TriGlance/main/"
+const app = {}
 
-const fm = FileManager.local(), TEST = SOURCE.endsWith("/test/"), CORE = "workout-widget-core" + (TEST ? "-test" : "")
+const fm = FileManager.local(), TEST = SOURCE.endsWith("/test/"), CORE = "triglance-core" + (TEST ? "-test" : "")
 const file = name => fm.joinPath(fm.documentsDirectory(), name)
 const read = name => { try { return fm.fileExists(file(name)) ? fm.readString(file(name)) : "" } catch (e) { return "" } }
 const write = (name, text) => fm.writeString(file(name), text)
@@ -17,12 +17,12 @@ const note = more => write(CORE + "-state.json", JSON.stringify({ ...noted(), ..
 async function update() {
   if (!SOURCE) return "This copy has no update address yet."
   note({ asked: Date.now() })
-  const q = new Request(SOURCE + "workout-core.js?at=" + Date.now())
+  const q = new Request(SOURCE + "triglance-core.js?at=" + Date.now())
   q.timeoutInterval = 20
   let text
   try { text = await q.loadString() } catch (e) { return "Couldn't reach GitHub. The widget keeps the version it has." }
   if (q.response.statusCode !== 200) return "GitHub answered " + q.response.statusCode + ". The widget keeps the version it has."
-  if (!text.startsWith("// WORKOUT-WIDGET") || !text.trimEnd().endsWith("// END OF WORKOUT-WIDGET")) return "The download wasn't complete. The widget keeps the version it has."
+  if (!text.startsWith("// TRIGLANCE") || !text.trimEnd().endsWith("// END OF TRIGLANCE")) return "The download wasn't complete. The widget keeps the version it has."
   const now = read(CORE + ".js")
   if (text === now) return "same"
   if (text === read(CORE + "-bad.js")) return "The newest version has a problem. The widget keeps the version it has."
