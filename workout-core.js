@@ -1,4 +1,4 @@
-// WORKOUT-WIDGET 5
+// WORKOUT-WIDGET 6
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // The shared part of the Today's Workout widgets for Scriptable. The small starter scripts load this file and keep it up to date.
 // It holds no personal details: the calendar, the race and any key stay on each person's own device.
@@ -731,9 +731,12 @@ function fitted(stack, s, font, size, hex, width, lines = 1) {
   return t
 }
 function roadRow(stack, v, i, one, more, width) {
-  const w = v.list[i], long = w.title.length > 22 && !one, title = long ? brief(w.title) : w.title, D = v.big ? 36 : 32
+  const w = v.list[i], soon = v.day === TODAY + 1 && !one, long = w.title.length > 22 && !one && !soon, title = long ? brief(w.title) : w.title, D = v.big ? 36 : 32
   const time = long && title !== w.title ? span(w.min) : w.time, big = v.big ? (one ? 17 : 15) : one ? 15 : 13, less = v.big ? 14 : 13
   const words = w.got ? [(w.min && w.min !== w.got.min ? w.got.min + " of " + w.min : w.got.min) + " min", w.got.dist] : [w.clock, w.did && w.took ? w.took : time, w.clock || w.did ? "" : w.dist]
+  // Tomorrow is named in full, so that it isn't taken for today.
+  const day = one || v.day === TODAY ? "" : soon ? "Tomorrow" : SHORT[(v.day + 3) % 7]
+  if (soon && !w.got && w.clock) words.length = 1
   row(stack, s => {
     const b = w.did ? middle(s, D, D, t => symbol(t, "checkmark.circle.fill", D * 0.8, GREEN), D) : sportIcon(s, w, D, 0.56)
     if ((!w.did || w.mine) && typeof b.setAction === "function") b.setAction(w.did ? "Mark not done" : "Mark done", { id: "done:" + i })
@@ -741,7 +744,7 @@ function roadRow(stack, v, i, one, more, width) {
     const c = column(s), room = width - D - 8
     fitted(c, title, Font.semiboldSystemFont(big), big, w.did ? GREEN : INK, room, one ? 2 : 1)
     c.addSpacer(1)
-    fitted(c, [one || v.day === TODAY ? "" : SHORT[(v.day + 3) % 7], ...words, more ? "+" + more : ""].filter(Boolean).join(" · ") || SPORTS[w.sport].name, Font.regularRoundedSystemFont(less), less, GRAY, room)
+    fitted(c, [day, ...words, more ? "+" + more : ""].filter(Boolean).join(" · ") || SPORTS[w.sport].name, Font.regularRoundedSystemFont(less), less, GRAY, room)
   })
 }
 // A part for each sport, longer for more time, with the sport's drawing in the middle of its part.
@@ -858,7 +861,9 @@ async function build(family, parameter, action) {
   if (!settings.calendarId) return message("Set up your widget", "Open Scriptable and run this script once.")
   try {
     const all = await loadWorkouts(!!action), asked = /tomorrow/i.test(parameter), key = family + (asked ? "+1" : ""), r = race()
-    const start = asked ? TODAY + 1 : TODAY
+    // Medium in My Workout: from 7 PM tomorrow takes the place of today, once all of today is done.
+    const mine = marked(all).filter(w => w.d === TODAY), over = family === "medium" && app.garmin && new Date().getHours() >= 19 && mine.length && mine.every(w => w.did)
+    const start = asked || over ? TODAY + 1 : TODAY
     let v = viewOf(marked(all), key, start)
     if (action) {
       // The number of pages counts for 2 taps only.
