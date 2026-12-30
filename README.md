@@ -2,7 +2,7 @@
 
 Scriptable iPhone and iPad widgets for triathlon training. They show today's workout from a calendar with all of its text, your week by sport, and a countdown to your race.
 
-> **Disclaimer: this code was created with AI.** All of the code in this repository was created with [Claude Code](https://claude.com/claude-code), Anthropic's AI coding tool. It comes as it is, with no warranty, so use it at your own risk. This project is not affiliated with TrainingPeaks, Garmin or Scriptable.
+> **Disclaimer: this code was created with AI.** All of the code in this repository was created with [Claude Code](https://claude.com/claude-code), Anthropic's AI coding tool. It comes as it is, with no warranty, so use it at your own risk. The widget doesn't connect to Claude, and [your data stays on your device](#privacy). This project is not affiliated with TrainingPeaks, Garmin or Scriptable.
 
 | File | What it is |
 | --- | --- |
@@ -23,4 +23,11 @@ The widget looks for a new version up to 4 times a day, after it has drawn itsel
 
 ## Privacy
 
-Your calendar, race and checks stay on your device. A Garmin key is kept in the device's Keychain and is sent only to Garmin. None of it is in these files.
+**Your data stays on your device. Nothing is reported back to the author, to Claude or Anthropic, or to anyone else.** There are no accounts, no analytics and no tracking.
+
+- **Calendar:** the widget reads your workouts from the calendar on your own device. It never changes your calendar or uploads it.
+- **Garmin (only in My Workout):** your key is kept in your device's Keychain. Your device uses it to get your activities straight from Garmin, and sends it to nobody else.
+- **Race, settings and checks:** they are saved on your device only.
+- **Claude:** AI was used to write the code. The widget itself doesn't use AI or connect to Claude.
+
+The widget connects to only two places: GitHub, to download updates, and Garmin, if you added a key. As with any download, GitHub can see that a device asked for the file, but the widget sends it nothing about you or your workouts.

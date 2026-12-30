@@ -1,6 +1,8 @@
 // Today's Workout for Scriptable. Paste this once: it loads the widget from GitHub and keeps it up to date by itself.
 // Run it once in Scriptable to set it up. In Edit Widget, set "When Interacting" to "Run Script".
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
+// PRIVACY: your calendar, race and any Garmin key stay on this device. Nothing is reported to the author, Claude or anyone else.
+// It connects only to GitHub, to download updates, and to Garmin with your own key, if you add one.
 const SOURCE = "https://raw.githubusercontent.com/isanabria653/Scriptable_training_widgets/main/"
 const app = { title: "Today's Workout", store: "todays-workout" }
 
