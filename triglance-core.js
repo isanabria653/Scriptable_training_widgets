@@ -1,4 +1,4 @@
-// TRIGLANCE 8
+// TRIGLANCE 9
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your calendar, race and any Garmin key stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin with your own key, if you add one.
@@ -994,13 +994,15 @@ const getDays = (force, tapped) => part("days", force, old => Date.now() - old.a
 const getWeek = (force, tapped) => loadGarmin(false, force, (tapped ? 1 : 20) * MINUTE)
 
 // Load, performance and pace change only with a new activity. This week's activities tell when there is one.
-// A tap asks again anyway, in case Garmin changed the load of a workout.
+// Garmin may still change the load of a workout, so for 3 hours after one the widgets ask again after 10 minutes, and at other
+// times after an hour: this week's activities leave out walks and other sports, and those can have a load too.
 async function getWorkouts(name, force, tapped) {
   const week = await getWeek(force, tapped), seen = week.from + "|" + week.list.map(a => [a.d, a.start, a.sec].join(" ")).join()
   const file = local(`triglance-${name}-seen.json`)
   let last = ""
   try { last = fm.readString(file) } catch (e) {}
-  const data = await part(name, force, old => Date.now() - old.at < (tapped ? 1 : 180) * MINUTE && last === seen)
+  const ended = Math.max(0, ...week.list.map(a => dateOf(a.d).getTime() + a.start * MINUTE + a.sec * 1000)), age = tapped ? 1 : Date.now() - ended < 180 * MINUTE ? 10 : 60
+  const data = await part(name, force, old => Date.now() - old.at < age * MINUTE && last === seen)
   if (data.stale) return data
   if (last !== seen) fm.writeString(file, seen)
   return { ...data, at: Math.max(data.at, week.at), stale: !!week.error }
