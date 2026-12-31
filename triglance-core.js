@@ -1,4 +1,4 @@
-// TRIGLANCE 6
+// TRIGLANCE 7
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your calendar, race and any Garmin key stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin with your own key, if you add one.
@@ -988,7 +988,8 @@ async function part(name, force, isFresh) {
 
 // Each kind of data is asked for as often as it changes, to stay under Garmin's limit. A tap asks for all that the widget shows.
 const getSleep = (force, tapped) => part("sleep", force, old => Date.now() - old.at < (tapped ? 1 : forDay(old.sleep, day(0))?.sleepTimeSeconds ? 180 : 25) * MINUTE)
-const getDays = (force, tapped) => part("days", force, old => Date.now() - old.at < (tapped ? 1 : 10) * MINUTE)
+// iOS limits the refreshes by itself, so 2 minutes is enough here. It also makes a tap work when Scriptable doesn't say that it was one.
+const getDays = (force, tapped) => part("days", force, old => Date.now() - old.at < (tapped ? 1 : 2) * MINUTE)
 const getWeek = (force, tapped) => loadGarmin(false, force, (tapped ? 1 : 20) * MINUTE)
 
 // Load, performance and pace change only with a new activity. This week's activities tell when there is one.
