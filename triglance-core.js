@@ -1,4 +1,4 @@
-// TRIGLANCE 5
+// TRIGLANCE 6
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your calendar, race and any Garmin key stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin with your own key, if you add one.
@@ -1196,8 +1196,9 @@ function drawToday(c, data) {
 
   text(c, `${WEEKDAYS[u.getUTCDay()]}, ${MONTHS[u.getUTCMonth()]} ${u.getUTCDate()}`, 16, 11, 150, Font.semiboldSystemFont(15), color(INK))
   const rest = d?.heartRate?.restingValue
-  const note = data.stale ? staleNote(data) : isNum(rest) ? `Resting HR ${rest}` : ""
-  text(c, note, 200, 12, 148, Font.mediumRoundedSystemFont(13), color(GRAY), "right")
+  // The time is when Garmin gave the steps and Body Battery. It always shows, so that people can see how new they are.
+  const note = (isNum(rest) ? `Resting HR ${rest} · ` : "") + staleNote(data)
+  text(c, note, 120, 12, 228, Font.mediumRoundedSystemFont(13), color(GRAY), "right")
 
   const gap = 8, tw = (W - 32 - gap * 3) / 4, ty = 38, th = 120, r = 23, lw = 5
   const tile = (i, icon, name, detail, value, size, ring) => {
