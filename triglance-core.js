@@ -1,4 +1,4 @@
-// TRIGLANCE 7
+// TRIGLANCE 8
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your calendar, race and any Garmin key stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin with your own key, if you add one.
@@ -945,7 +945,8 @@ async function getPaces(get) {
   }).filter(a => ["swim", "bike", "run"].includes(a.sport) && a.dist > 0 && a.speed > 0 && isFinite(a.speed) && (a.sport !== "bike" || a.long >= 900))
 }
 
-// Garmin's load for each workout, for the 28 days of the chart and the 27 days that the first of them looks back on.
+// Garmin's load for each workout, for the 28 days of the chart and the 27 days before them. The first 3 days of the chart look
+// back a little further, but those days hardly count.
 async function getLoads(get, from = day(-54), to = day(0)) {
   const all = await getActivities(get, from, to)
   // A triathlon has a load as a whole or for each leg: count it once.
@@ -993,12 +994,13 @@ const getDays = (force, tapped) => part("days", force, old => Date.now() - old.a
 const getWeek = (force, tapped) => loadGarmin(false, force, (tapped ? 1 : 20) * MINUTE)
 
 // Load, performance and pace change only with a new activity. This week's activities tell when there is one.
+// A tap asks again anyway, in case Garmin changed the load of a workout.
 async function getWorkouts(name, force, tapped) {
   const week = await getWeek(force, tapped), seen = week.from + "|" + week.list.map(a => [a.d, a.start, a.sec].join(" ")).join()
   const file = local(`triglance-${name}-seen.json`)
   let last = ""
   try { last = fm.readString(file) } catch (e) {}
-  const data = await part(name, force, old => Date.now() - old.at < 180 * MINUTE && last === seen)
+  const data = await part(name, force, old => Date.now() - old.at < (tapped ? 1 : 180) * MINUTE && last === seen)
   if (data.stale) return data
   if (last !== seen) fm.writeString(file, seen)
   return { ...data, at: Math.max(data.at, week.at), stale: !!week.error }
@@ -1322,7 +1324,9 @@ const loadStatus = d => {
 // ----- Training load: four weeks, as in Garmin Connect
 // Garmin publishes no formula, so this is an estimate, fitted to a chart in Garmin Connect:
 // acute = the last 10 days, each counting a tenth less than the day after it, scaled to a week.
-// chronic = an average week over the last 28 days. Optimal = 0.8 to 1.5 times chronic.
+// chronic = an average week over the last 31 days, in which the days around 9 days ago count most and the oldest hardly count.
+// Optimal = 0.8 to 1.5 times chronic.
+const CHRONIC = Array.from({ length: 31 }, (_, k) => 0.29 * (1 - ((k - 9) / 22) ** 2))
 function loadDays(list) {
   const sum = {}
   for (const a of list) sum[a.date] = (sum[a.date] || 0) + a.v
@@ -1330,7 +1334,7 @@ function loadDays(list) {
   return Array.from({ length: 28 }, (_, n) => {
     let acute = 0, chronic = 0
     for (let k = 0; k < 10; k++) acute += on(n - 27 - k) * (10 - k) / 10 * 7 / 5.5
-    for (let k = 0; k < 28; k++) chronic += on(n - 27 - k) / 4
+    CHRONIC.forEach((part, k) => chronic += on(n - 27 - k) * part)
     return { acute, low: chronic * 0.8, high: chronic * 1.5, chronic }
   })
 }
