@@ -38,7 +38,9 @@ Keep the script named TriGlance too. You run that one to change your settings.
 | TriGlance Performance | Medium, large | Fitness, fatigue and form over up to 90 days, and where they go in the next two weeks if you rest |
 | TriGlance Pace | Large | Swim and run pace and bike speed for each workout of the last four weeks, with the average |
 
-Tap a workout's icon to check it off, and tap a day to see its workouts. Instead of picking a Garmin widget under Script, you can also pick TriGlance and type `sleep`, `overview`, `load`, `performance` or `pace` as the Parameter.
+Tap a workout's icon to check it off, and tap a day to see its workouts. Tap a Garmin widget to get the latest data from Garmin. It then shows the time of that data until its next refresh. Instead of picking a Garmin widget under Script, you can also pick TriGlance and type `sleep`, `overview`, `load`, `performance` or `pace` as the Parameter.
+
+The overview asks Garmin for your steps and Body Battery every 15 minutes at most, and iOS often waits longer. The numbers are as new as your watch's last sync with the Garmin Connect app. Garmin limits how many requests a key can make, so TriGlance asks for the other data less often, and waits if Garmin says there were too many.
 
 Garmin's Personal API gives the load of each workout, but not acute load, chronic load or the optimal range. TriGlance estimates them on your device, so its numbers can differ from the ones in Garmin Connect.
 
