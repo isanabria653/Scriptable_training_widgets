@@ -1,4 +1,4 @@
-// TRIGLANCE 4
+// TRIGLANCE 9
 // DISCLAIMER: this code was created with Claude Code, Anthropic's AI coding tool. Use it at your own risk.
 // PRIVACY: your calendar, race and any Garmin key stay on this device. Nothing is reported to the author, Claude or anyone else.
 // It connects only to GitHub, to download updates, and to Garmin with your own key, if you add one.
@@ -110,23 +110,42 @@ async function readPlan(tapped) {
 const HOST = "https://personal.connectapi.garmin.com", KEY = "garmin_personal_api_key", TOKEN = "garmin_personal_api_token"
 const KEY_PAGE = "https://connect.garmin.com/app/settings/personalApiToken"
 const hasKey = () => Keychain.contains(KEY)
+// Garmin limits how many requests a key may make, and does not publish the number. When it says "too many", no widget asks
+// again until the wait is over, because more requests could make the block longer.
+const PAUSE = local("triglance-garmin-pause.json")
+const pause = () => { try { const p = JSON.parse(fm.readString(PAUSE)); return p.until > Date.now() && p.until - Date.now() <= 6 * 3600000 ? p : null } catch (e) { return null } }
+const timeText = at => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+const tooMany = until => new Error("Garmin got too many requests. TriGlance asks again after " + timeText(until) + ".")
 async function callGarmin(path, auth, wait, method = "GET") {
+  const paused = pause()
+  if (paused) throw tooMany(paused.until)
   const q = new Request(HOST + path)
   q.method = method
   q.timeoutInterval = wait
   q.headers = { Authorization: auth, Accept: "*/*" }
   const text = await q.loadString(), status = q.response.statusCode
   if (status >= 200 && status < 300) return text
+  if (status === 429) {
+    const headers = q.response.headers || {}, name = Object.keys(headers).find(k => k.toLowerCase() === "retry-after"), sec = Number(headers[name])
+    const until = Date.now() + (sec > 0 ? Math.min(6 * 3600, Math.max(60, sec)) : 1800) * 1000
+    fm.writeString(PAUSE, JSON.stringify({ until }))
+    throw tooMany(until)
+  }
   const e = new Error("Garmin answered " + status + ".")
   e.status = status
   throw e
 }
+// Requests that run side by side share one new token.
+let newToken = null
 async function garminToken(fresh, wait) {
   if (!fresh && Keychain.contains(TOKEN)) {
     const saved = JSON.parse(Keychain.get(TOKEN))
     if (Date.now() - saved.at < 20 * 3600000) return saved.token
   }
   if (!hasKey()) throw new Error("No Garmin key yet. Run TriGlance in Scriptable and choose Connect Garmin.")
+  return newToken = newToken || makeToken(wait)
+}
+async function makeToken(wait) {
   try {
     const token = (await callGarmin("/personalapitoken-service/personal-api/personal-api-key/token", "ApiKey " + Keychain.get(KEY), wait, "POST")).trim()
     Keychain.set(TOKEN, JSON.stringify({ token, at: Date.now() }))
@@ -150,14 +169,14 @@ const garminSport = key => /transition|motor/.test(key) ? null : /swim/.test(key
   /run/.test(key) ? "run" : /strength/.test(key) ? "lift" : /walk|hik/.test(key) ? "walk" : null
 const isoOf = day => new Date(day * DAY).toISOString().slice(0, 10)
 
-// This week's recorded activities. A tap takes what is saved, and a failed download never stops the widget.
-async function loadGarmin(tapped, force) {
+// This week's recorded activities, for all widgets together. A tap on a workout takes what is saved, and a failed download never stops the widget.
+async function loadGarmin(tapped, force, age = 20 * 60000) {
   const from = mondayOf(TODAY)
   let old = null
   try { old = JSON.parse(fm.readString(DIARY)) } catch (e) {}
   if (!old || old.from !== from) old = { from, at: 0, list: [] }
   if (!hasKey()) return { ...old, list: [], error: "No Garmin key yet." }
-  if (tapped || (!force && Date.now() - old.at < 10 * 60000)) return old
+  if (tapped || (!force && Date.now() - old.at < age)) return old
   try {
     // The parts of a triathlon come one by one, so that each counts for its own sport.
     const raw = await askGarmin(activitiesPath(isoOf(from), isoOf(TODAY))) || [], parents = new Set(raw.map(a => a.parentId).filter(Boolean))
@@ -892,34 +911,20 @@ function day(offset) {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
 }
 
-async function download(kind, old) {
-  const get = path => askGarmin(path, 15)
-  if (kind === "performance") return getHistory(get, old)
-  if (kind === "load") return { at: Date.now(), load: await getLoads(get) }
-  if (kind === "pace") return { at: Date.now(), pace: await getPaces(get) }
-  const from = day(-6), to = day(0), range = `?startDate=${from}&endDate=${to}`
-  const sleep = await get("/sleep-service/sleep/dailySleepSummariesByDate" + range)
-  const days = await get("/usersummary-service/v2/dailysummaries" + range)
-  let training = null
-  try {
-    // Legs of a triathlon come one by one, so that each counts for its own sport.
-    training = trainingOf(await get(activitiesPath(monday(), to)) || [])
-  } catch (e) {}
-  return { at: Date.now(), sleep: sleep || [], days: days?.data || [], training }
+const MINUTE = 60000
+const ask = path => askGarmin(path, 15)
+const download = {
+  sleep: async () => ({ at: Date.now(), sleep: await ask(`/sleep-service/sleep/dailySleepSummariesByDate?startDate=${day(-6)}&endDate=${day(0)}`) || [] }),
+  days: async () => ({ at: Date.now(), days: (await ask(`/usersummary-service/v2/dailysummaries?startDate=${day(-6)}&endDate=${day(0)}`))?.data || [] }),
+  load: async () => ({ at: Date.now(), load: await getLoads(ask) }),
+  pace: async () => ({ at: Date.now(), pace: await getPaces(ask) }),
+  performance: old => getHistory(ask, old),
 }
 
 // The week starts on Monday.
 const monday = () => day(-((new Date().getDay() + 6) % 7))
 
 const sportOf = key => { const sport = garminSport(key); return sport === "walk" ? null : sport }
-
-// Swim, bike, run and lift only. Walks and other activities do not count.
-function trainingOf(list) {
-  const parents = new Set(list.map(a => a.parentId).filter(Boolean))
-  return list.filter(a => !parents.has(a.activityId) && a.duration > 0)
-    .map(a => ({ date: String(a.startTimeLocal || "").slice(0, 10), sport: sportOf(String(a.activityType?.typeKey || "").toLowerCase()), sec: a.duration }))
-    .filter(a => a.sport)
-}
 
 async function getActivities(get, from, to = day(0)) {
   const size = 99, all = []
@@ -940,7 +945,8 @@ async function getPaces(get) {
   }).filter(a => ["swim", "bike", "run"].includes(a.sport) && a.dist > 0 && a.speed > 0 && isFinite(a.speed) && (a.sport !== "bike" || a.long >= 900))
 }
 
-// Garmin's load for each workout, for the 28 days of the chart and the 27 days that the first of them looks back on.
+// Garmin's load for each workout, for the 28 days of the chart and the 27 days before them. The first 3 days of the chart look
+// back a little further, but those days hardly count.
 async function getLoads(get, from = day(-54), to = day(0)) {
   const all = await getActivities(get, from, to)
   // A triathlon has a load as a whole or for each leg: count it once.
@@ -964,28 +970,55 @@ async function getHistory(get, old) {
   return { at, full: at, load }
 }
 
-// The last good download is kept on the phone, for when there is no connection.
-async function getData(force, kind) {
-  if (kind === "overviewLarge") {
-    const data = await getData(force, "overview")
-    try {
-      const more = await getData(force, "load")
-      return { ...data, load: more.load, at: Math.min(data.at, more.at), stale: data.stale || more.stale }
-    } catch (e) { return data }
-  }
-  if (kind === "performanceLarge") return getData(force, "performance")
-  const file = local(`triglance-${kind}.json`)
+// One kind of data. The last good download is kept on the phone, for when it is new enough or there is no connection.
+async function part(name, force, isFresh) {
+  const file = local(`triglance-${name}.json`)
   let old = null
   try { if (fm.fileExists(file)) old = JSON.parse(fm.readString(file)) } catch (e) {}
-  if (!force && old && (old.load || old.pace || old.training !== undefined) && Date.now() - old.at < 10 * 60000) return old
+  if (!old || !old[name === "performance" ? "load" : name]) old = null
+  if (!force && old && isFresh(old)) return old
   try {
-    const data = await download(kind, force ? null : old)
+    const data = await download[name](force ? null : old)
     fm.writeString(file, JSON.stringify(data))
     return data
   } catch (e) {
     if (old && !force) return { ...old, stale: true }
     throw e
   }
+}
+
+// Each kind of data is asked for as often as it changes, to stay under Garmin's limit. A tap asks for all that the widget shows.
+const getSleep = (force, tapped) => part("sleep", force, old => Date.now() - old.at < (tapped ? 1 : forDay(old.sleep, day(0))?.sleepTimeSeconds ? 180 : 25) * MINUTE)
+// iOS limits the refreshes by itself, so 2 minutes is enough here. It also makes a tap work when Scriptable doesn't say that it was one.
+const getDays = (force, tapped) => part("days", force, old => Date.now() - old.at < (tapped ? 1 : 2) * MINUTE)
+const getWeek = (force, tapped) => loadGarmin(false, force, (tapped ? 1 : 20) * MINUTE)
+
+// Load, performance and pace change only with a new activity. This week's activities tell when there is one.
+// Garmin may still change the load of a workout, so for 3 hours after one the widgets ask again after 10 minutes, and at other
+// times after an hour: this week's activities leave out walks and other sports, and those can have a load too.
+async function getWorkouts(name, force, tapped) {
+  const week = await getWeek(force, tapped), seen = week.from + "|" + week.list.map(a => [a.d, a.start, a.sec].join(" ")).join()
+  const file = local(`triglance-${name}-seen.json`)
+  let last = ""
+  try { last = fm.readString(file) } catch (e) {}
+  const ended = Math.max(0, ...week.list.map(a => dateOf(a.d).getTime() + a.start * MINUTE + a.sec * 1000)), age = tapped ? 1 : Date.now() - ended < 180 * MINUTE ? 10 : 60
+  const data = await part(name, force, old => Date.now() - old.at < age * MINUTE && last === seen)
+  if (data.stale) return data
+  if (last !== seen) fm.writeString(file, seen)
+  return { ...data, at: Math.max(data.at, week.at), stale: !!week.error }
+}
+
+async function getData(force, kind, tapped) {
+  if (kind === "sleep") return getSleep(force, tapped)
+  if (kind === "overview" || kind === "overviewLarge") {
+    // Side by side, because a widget gets little time. Without sleep or training, the steps and Body Battery still show.
+    const [days, sleep, week] = await Promise.all([getDays(force, tapped), getSleep(force, tapped).catch(() => ({ sleep: [] })), getWeek(force, tapped)])
+    const training = week.at ? week.list.filter(a => SPORT[a.sport]).map(a => ({ date: isoOf(a.d), sport: a.sport, sec: a.sec })) : null
+    const data = { at: days.at, stale: days.stale, days: days.days, sleep: sleep.sleep, training }
+    if (kind === "overview") return data
+    try { return { ...data, load: (await getWorkouts("load", force, tapped)).load } } catch (e) { return data }
+  }
+  return getWorkouts(kind === "performanceLarge" ? "performance" : kind, force, tapped)
 }
 
 // ----- Drawing
@@ -1168,8 +1201,9 @@ function drawToday(c, data) {
 
   text(c, `${WEEKDAYS[u.getUTCDay()]}, ${MONTHS[u.getUTCMonth()]} ${u.getUTCDate()}`, 16, 11, 150, Font.semiboldSystemFont(15), color(INK))
   const rest = d?.heartRate?.restingValue
-  const note = data.stale ? staleNote(data) : isNum(rest) ? `Resting HR ${rest}` : ""
-  text(c, note, 200, 12, 148, Font.mediumRoundedSystemFont(13), color(GRAY), "right")
+  // The time is when Garmin gave the steps and Body Battery. It always shows, so that people can see how new they are.
+  const note = (isNum(rest) ? `Resting HR ${rest} · ` : "") + staleNote(data)
+  text(c, note, 120, 12, 228, Font.mediumRoundedSystemFont(13), color(GRAY), "right")
 
   const gap = 8, tw = (W - 32 - gap * 3) / 4, ty = 38, th = 120, r = 23, lw = 5
   const tile = (i, icon, name, detail, value, size, ring) => {
@@ -1292,7 +1326,9 @@ const loadStatus = d => {
 // ----- Training load: four weeks, as in Garmin Connect
 // Garmin publishes no formula, so this is an estimate, fitted to a chart in Garmin Connect:
 // acute = the last 10 days, each counting a tenth less than the day after it, scaled to a week.
-// chronic = an average week over the last 28 days. Optimal = 0.8 to 1.5 times chronic.
+// chronic = an average week over the last 31 days, in which the days around 9 days ago count most and the oldest hardly count.
+// Optimal = 0.8 to 1.5 times chronic.
+const CHRONIC = Array.from({ length: 31 }, (_, k) => 0.29 * (1 - ((k - 9) / 22) ** 2))
 function loadDays(list) {
   const sum = {}
   for (const a of list) sum[a.date] = (sum[a.date] || 0) + a.v
@@ -1300,7 +1336,7 @@ function loadDays(list) {
   return Array.from({ length: 28 }, (_, n) => {
     let acute = 0, chronic = 0
     for (let k = 0; k < 10; k++) acute += on(n - 27 - k) * (10 - k) / 10 * 7 / 5.5
-    for (let k = 0; k < 28; k++) chronic += on(n - 27 - k) / 4
+    CHRONIC.forEach((part, k) => chronic += on(n - 27 - k) * part)
     return { acute, low: chronic * 0.8, high: chronic * 1.5, chronic }
   })
 }
@@ -1552,19 +1588,23 @@ function notice(words) {
   return w
 }
 
-async function build(kind, force) {
+async function build(kind, force, tapped) {
   let w
   try {
-    const data = await getData(force, kind)
+    const data = await getData(force, kind, tapped)
     w = dark()
     w.setPadding(0, 0, 0, 0)
-    const image = w.addImage(DRAW[kind](data))
+    // A tap gets the latest data, and shows how new it is until the next refresh. Scriptable before 1.8 has no such taps.
+    const all = w.addStack(), image = all.addImage(DRAW[kind](tapped ? { ...data, stale: true } : data))
+    all.backgroundColor = color(INK, 0.01)   // without a background, a stack may not take taps
+    if (typeof all.setAction === "function") all.setAction("Get the latest from Garmin", { id: "refresh" })
     image.applyFittingContentMode()
     image.centerAlignImage()
   } catch (e) {
     w = notice(e.message)
   }
-  w.refreshAfterDate = new Date(Date.now() + 30 * 60000)
+  // Steps and Body Battery change all day. iOS decides when it really refreshes, and never sooner than this.
+  w.refreshAfterDate = new Date(Date.now() + (kind.startsWith("overview") ? 15 : 30) * MINUTE)
   return w
 }
 
@@ -1807,7 +1847,7 @@ if (config.runsInWidget || config.runsInAccessoryWidget) {
     const both = kind === "overview" || kind === "performance"
     if (both && family === "large") kind += "Large"
     const sizes = both ? "medium or large" : garminWidgets.sizeOf(kind)
-    Script.setWidget(family === garminWidgets.sizeOf(kind) ? await garminWidgets.build(kind, false) : garminWidgets.notice(`Pick the ${sizes} size for this widget.`))
+    Script.setWidget(family === garminWidgets.sizeOf(kind) ? await garminWidgets.build(kind, false, !!(args.widgetAction && args.widgetAction.id)) : garminWidgets.notice(`Pick the ${sizes} size for this widget.`))
   } else Script.setWidget(await buildWorkout(family, typed, args.widgetAction && args.widgetAction.id))
 } else {
   const asked = Number((args.queryParameters || {}).view)
